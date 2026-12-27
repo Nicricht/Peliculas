@@ -525,6 +525,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                            settings.effect_flash, settings.effect_hue, settings.effect_vignette, settings.effect_sharpen)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-i",str(video)]
     command += ["-t",f"{end-start:.6f}"]
+    layered = settings.visual == "Profesional"
     trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
     if trim_silence:
         intervals=build_keep_intervals(end-start,audio_pauses,settings.silence_min,settings.silence_keep)
@@ -534,16 +535,29 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
             parts.append("[0:a:0]atrim=start={:.6f}:end={:.6f},asetpts=PTS-STARTPTS[a{}]".format(a,b,index))
         concat_inputs="".join("[v{}][a{}]".format(i,i) for i in range(len(intervals)))
         parts.append("{}concat=n={}:v=1:a=1[vcat][acat]".format(concat_inputs,len(intervals)))
-        parts.append("[vcat]{}[out]".format(vf))
+        if layered:
+            parts += ["[vcat]split=2[base][detail]",
+                      "[detail]gblur=sigma=1.15:steps=2[soft]",
+                      "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered]",
+                      "[layered]{}[out]".format(vf)]
+        else:
+            parts.append("[vcat]{}[out]".format(vf))
         command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[acat]"]
     elif compare:
         before = make_video_filter(info, settings.output_format, settings.resolution,
                                    settings.mirror, settings.zoom, settings.glitch,
                                    settings.interval, settings.fill_mode, start, end,
                                    scenes, anchors, color=False)
-        graph = ("[0:{}]split=2[original][edited];".format(info.get("video_index")) +
-                 "[original]{}[left];[edited]{}[right];".format(before,vf) +
-                 "[left][right]hstack=inputs=2[out]")
+        if layered:
+            graph = ("[0:{}]split=3[original][base][detail];".format(info.get("video_index")) +
+                     "[detail]gblur=sigma=1.15:steps=2[soft];" +
+                     "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered];" +
+                     "[original]{}[left];[layered]{}[right];".format(before,vf) +
+                     "[left][right]hstack=inputs=2[out]")
+        else:
+            graph = ("[0:{}]split=2[original][edited];".format(info.get("video_index")) +
+                     "[original]{}[left];[edited]{}[right];".format(before,vf) +
+                     "[left][right]hstack=inputs=2[out]")
         command += ["-filter_complex_threads","2","-filter_complex",graph,"-map","[out]"]
     else:
         command += ["-map","0:{}".format(info.get("video_index")),"-filter_threads","2","-vf",vf]
