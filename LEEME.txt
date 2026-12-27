@@ -5,8 +5,11 @@ Aplicación de escritorio para Windows que divide un vídeo local en varios Shor
 ## Qué hace
 
 - Permite seleccionar un vídeo local.
-- Divide el vídeo en fragmentos consecutivos de 15, 30, 60 o 90 segundos.
+- Divide el vídeo en fragmentos de duración objetivo de 15, 30, 60 o 90 segundos.
+- Puede mantener cortes fijos o acercar los límites a cambios de escena detectados por FFmpeg.
+- Permite revisar el plan de cortes antes de exportar y alargar/acortar el límite entre dos Shorts en pasos de un segundo.
 - Puede conservar el formato original o convertir cada fragmento a vertical 9:16.
+- En vertical permite recorte central, ajuste completo con barras o fondo ampliado y desenfocado.
 - Conserva la primera pista de audio disponible (incluida la música que venga mezclada con las voces).
 - Permite activar el efecto espejo horizontal.
 - Permite aplicar zoom breve y glitch cromático periódico.
@@ -21,7 +24,9 @@ Aplicación de escritorio para Windows que divide un vídeo local en varios Shor
 - No detecta escenas para decidir dónde cortar.
 - No añade subtítulos ni música adicional.
 - No elimina automáticamente la música que ya venga mezclada con las voces. Para separar voces y música se necesita un modelo de separación de fuentes; se evaluará como función opcional en otra versión.
-- Los efectos zoom y glitch son visuales y se aplican en intervalos regulares, no detectan momentos narrativamente importantes.
+- Los efectos zoom y glitch son visuales y se aplican según la configuración; no detectan momentos narrativamente importantes.
+- El modo de escena usa el filtro `scene` de FFmpeg. Detecta cambios visuales, no comprende la historia ni garantiza que el corte sea el mejor.
+- La revisión permite modificar los límites entre fragmentos, pero todavía no ofrece una vista previa integrada del vídeo.
 - No publica directamente en redes sociales.
 - En modo vertical utiliza un recorte centrado. En vídeos horizontales puede cortar partes de los lados.
 
