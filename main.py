@@ -735,7 +735,7 @@ class AutoShortApp:
                 scenes,levels = [],{}
                 if mode == "dialogue":
                     self.events.put(("status","Analizando pausas de audio para proteger los diálogos..."))
-                    pauses = detect_audio_pauses(self.ffmpeg,video,info["duration"])
+                    pauses = detect_audio_pauses(self.ffmpeg,video,info["duration"]) if info["audio"] else []
                     plan = build_dialogue_cut_plan(info["duration"],target,pauses,tolerance)
                     if len(plan)==1 and info["duration"]>target+tolerance:
                         self.events.put(("status","No se detectaron pausas acústicas seguras. Se conservará el diálogo completo en un único segmento."))
