@@ -57,7 +57,20 @@ AutoShort no utiliza modelos de IA ni separa voces de música. Conserva la pista
 
 Analiza escenas a resolución reducida (320 píxeles de ancho), procesa los
 Shorts consecutivamente y codifica el vídeo una sola vez por salida.
-Se utilizan H.264, AAC, preset veryfast y CRF 21. Los archivos temporales
+La exportación ofrece cuatro perfiles H.264: Rápido (veryfast/CRF 22),
+Equilibrado (fast/CRF 20), Profesional (medium/CRF 18) y Máxima calidad
+(slow/CRF 16). CRF menor significa menos compresión y archivos mayores;
+los presets lentos consumen más tiempo de CPU, no añaden detalle al original.
+
+El escalado usa Lanczos. Se aplica corrección moderada de contraste/saturación
+y nitidez suave. Se pueden activar opcionalmente hqdn3d para reducir ruido
+y deband para reducir bandas de color; ambos aumentan el tiempo de exportación
+y pueden borrar detalle si se aplican a material limpio. La normalización
+EBU R128 (-16 LUFS, true peak -1.5 dB) es opcional y afecta a la mezcla de
+audio completa, no separa voces de música. La resolución vertical se elige
+manualmente (720 o 1080); escalar 720 a 1080 no recupera detalle perdido.
+
+Los archivos temporales
 se eliminan tras cada render. Se comprueban dimensiones, duración y presencia
 de audio antes de reemplazar el MP4 final; esto no sustituye la revisión visual.
 Los archivos existentes del mismo nombre se reemplazan tras una exportación válida.
