@@ -606,6 +606,24 @@ def verify_output(ffprobe, destination, info, settings, expected):
         raise RuntimeError("La duración exportada no coincide con el plan.")
     if info["audio"] and not result["audio"]:
         raise RuntimeError("Se perdió la pista de audio.")
+    if info["audio"]:
+        streams=json.loads(run_capture([
+            ffprobe,"-v","error","-show_entries","stream=codec_type,duration,start_time",
+            "-of","json",str(destination)
+        ]))["streams"]
+        video_stream=next((x for x in streams if x.get("codec_type")=="video"),None)
+        audio_stream=next((x for x in streams if x.get("codec_type")=="audio"),None)
+        if video_stream and audio_stream:
+            try:
+                frame_tolerance=2*float(info["fps"].split("/")[1])/float(info["fps"].split("/")[0])
+                video_start=float(video_stream.get("start_time",0))
+                audio_start=float(audio_stream.get("start_time",0))
+                video_duration=float(video_stream["duration"])
+                audio_duration=float(audio_stream["duration"])
+                if abs(video_start-audio_start)>frame_tolerance or abs(video_duration-audio_duration)>frame_tolerance:
+                    raise RuntimeError("La sincronización entre audio y vídeo supera la tolerancia de dos fotogramas.")
+            except (KeyError,ValueError,ZeroDivisionError):
+                pass
 
 
 class AutoShortApp:
