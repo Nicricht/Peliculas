@@ -29,7 +29,7 @@ Aplicación de escritorio para Windows que divide un vídeo local en varios Shor
 - Los efectos zoom y glitch son visuales y se aplican según la configuración; no detectan momentos narrativamente importantes.
 - El acabado de contraste, saturación y nitidez es moderado y puede variar según el material original; conviene revisar el resultado.
 - El modo de escena usa el filtro `scene` de FFmpeg. Detecta cambios visuales, no comprende la historia ni garantiza que el corte sea el mejor.
-- La revisión permite modificar los límites entre fragmentos, pero todavía no ofrece una vista previa integrada del vídeo.
+- La revisión permite modificar los límites entre fragmentos y abrir una vista previa ligera de hasta 8 segundos del segmento seleccionado con el reproductor predeterminado de Windows. Esta vista previa sirve para revisar el contenido del corte; todavía no reproduce todos los efectos ni el encuadre final de exportación.
 - No publica directamente en redes sociales.
 - En modo vertical utiliza un recorte centrado. En vídeos horizontales puede cortar partes de los lados.
 
