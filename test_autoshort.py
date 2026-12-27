@@ -100,6 +100,14 @@ class IntegrationTests(unittest.TestCase):
                     out = Path(folder)/"profile.mp4"
                     main.run_capture(main.render_command("ffmpeg",source,info,0,3,settings,[],out,metrics=metrics))
                     main.verify_output("ffprobe",out,info,settings,3)
+            layered = main.Settings("original","720",False,False,False,15,
+                                     "crop",visual="Profesional")
+            layered_cmd = main.render_command("ffmpeg",source,info,0,3,layered,[],Path(folder)/"layered.mp4")
+            self.assertIn("gblur=sigma=1.15", layered_cmd)
+            self.assertIn("blend=all_expr=", layered_cmd)
+            compare_cmd = main.render_command("ffmpeg",source,info,0,3,layered,[],Path(folder)/"layered-compare.mp4",compare=True)
+            self.assertIn("hstack=inputs=2", compare_cmd)
+            self.assertIn("blend=all_expr=", compare_cmd)
             settings = main.Settings("original","720",True,True,True,5,"crop",visual="Cinematográfico")
             out = Path(folder)/"compare.mp4"
             main.run_capture(main.render_command("ffmpeg",source,info,0,3,settings,[],out,compare=True))
