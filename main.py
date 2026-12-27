@@ -536,8 +536,43 @@ class AutoShortApp:
             ttk.Button(row,text="Examinar",command=fn).pack(side="left",padx=(6,0))
         body = ttk.Frame(outer)
         body.pack(fill="both",expand=True,pady=8)
-        left = ttk.LabelFrame(body,text="Configuración",padding=10)
-        left.pack(side="left",fill="y",padx=(0,10))
+        left_panel = ttk.LabelFrame(body,text="Configuración",padding=6)
+        left_panel.pack(side="left",fill="y",padx=(0,10))
+        left_panel.configure(width=330)
+        left_panel.pack_propagate(False)
+
+        # Panel desplazable: evita que las opciones inferiores queden fuera de pantalla.
+        left_canvas = tk.Canvas(left_panel,highlightthickness=0,borderwidth=0)
+        left_scroll = ttk.Scrollbar(left_panel,orient="vertical",command=left_canvas.yview)
+        left_canvas.configure(yscrollcommand=left_scroll.set)
+        left_scroll.pack(side="right",fill="y")
+        left_canvas.pack(side="left",fill="both",expand=True)
+        left = ttk.Frame(left_canvas)
+        left_window = left_canvas.create_window((0,0),window=left,anchor="nw")
+
+        def update_left_scroll(_event=None):
+            left_canvas.configure(scrollregion=left_canvas.bbox("all"))
+            left_canvas.itemconfigure(left_window,width=left_canvas.winfo_width())
+
+        left.bind("<Configure>",update_left_scroll)
+        left_canvas.bind("<Configure>",update_left_scroll)
+
+        def scroll_left(event):
+            if getattr(event,"delta",0):
+                left_canvas.yview_scroll(int(-event.delta/120),"units")
+            elif getattr(event,"num",None)==4:
+                left_canvas.yview_scroll(-3,"units")
+            elif getattr(event,"num",None)==5:
+                left_canvas.yview_scroll(3,"units")
+            return "break"
+
+        left_canvas.bind("<MouseWheel>",scroll_left)
+        left_canvas.bind("<Button-4>",scroll_left)
+        left_canvas.bind("<Button-5>",scroll_left)
+        left.bind("<MouseWheel>",scroll_left)
+        left.bind("<Button-4>",scroll_left)
+        left.bind("<Button-5>",scroll_left)
+
         right = ttk.LabelFrame(body,text="Plan de Shorts",padding=8)
         right.pack(side="left",fill="both",expand=True)
 
