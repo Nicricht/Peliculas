@@ -4,7 +4,6 @@ import re
 import json
 import shutil
 import statistics
-import sysconfig
 from bisect import bisect_left, bisect_right
 import subprocess
 import threading
@@ -30,13 +29,6 @@ def find_executable(name):
             return str(candidate)
     return None
 
-
-def audio_separator_executable():
-    found = shutil.which("audio-separator")
-    if found:
-        return found
-    candidate = Path(sysconfig.get_path("scripts")) / ("audio-separator.exe" if os.name=="nt" else "audio-separator")
-    return str(candidate) if candidate.is_file() else None
 
 
 def run_capture(command):
@@ -281,19 +273,16 @@ class Settings:
     glitch: bool
     interval: int
     fill_mode: str
-    vocals: bool
 
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
-                   anchors=None, vocal_path=None):
+                   anchors=None):
     vf = make_video_filter(info, settings.output_format, settings.resolution, settings.mirror,
                            settings.zoom, settings.glitch, settings.interval, settings.fill_mode,
                            start, end, scenes, anchors)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-i",str(video)]
-    if vocal_path:
-        command += ["-i",str(vocal_path)]
     command += ["-t",f"{end-start:.6f}","-map",f"0:{info['video_index']}",
-                "-map","1:a:0" if vocal_path else "0:a:0?","-sn","-dn",
+                "-map","0:a:0?","-sn","-dn",
                 "-filter_threads","2","-vf",vf,"-c:v","libx264","-preset","veryfast",
                 "-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k",
                 "-movflags","+faststart","-progress","pipe:1",str(destination)]
@@ -329,7 +318,6 @@ class AutoShortApp:
         self.zoom = tk.BooleanVar(value=True)
         self.glitch = tk.BooleanVar(value=False)
         self.interval = tk.StringVar(value="15")
-        self.vocals = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value="Selecciona un vídeo.")
         self.detail = tk.StringVar()
         self.count = tk.StringVar(value="Total: —    Creados: 0    Pendientes: —")
@@ -388,7 +376,7 @@ class AutoShortApp:
         combo(6,"Encuadre",self.fill_mode,("crop","fit","smart"))
         combo(7,"Efecto cada (s)",self.interval,("10","15","20","30"))
         for row,label,var in ((8,"Espejo horizontal",self.mirror),(9,"Zoom suave",self.zoom),
-                              (10,"Glitch breve",self.glitch),(11,"Aislar voces (opcional)",self.vocals)):
+                              (10,"Glitch breve",self.glitch)):
             ttk.Checkbutton(left,text=label,variable=var).grid(row=row,column=0,columnspan=2,sticky="w")
         ttk.Label(left,text="smart y adaptive requieren\npaquetes opcionales.",foreground="#64748b").grid(row=12,column=0,columnspan=2,sticky="w",pady=(6,0))
 
@@ -451,7 +439,7 @@ class AutoShortApp:
 
     def settings(self):
         return Settings(self.output_format.get(),self.resolution.get(),self.mirror.get(),self.zoom.get(),
-                        self.glitch.get(),int(self.interval.get()),self.fill_mode.get(),self.vocals.get())
+                        self.glitch.get(),int(self.interval.get()),self.fill_mode.get())
 
     def update_controls(self,busy,exporting=False):
         self.busy = busy
@@ -563,8 +551,6 @@ class AutoShortApp:
         try:
             if settings.fill_mode=="smart" and settings.output_format=="vertical":
                 import cv2
-            if settings.vocals and self.info["audio"] and not audio_separator_executable():
-                raise ValueError('Para aislar voces instala: py -m pip install "audio-separator[cpu]"')
             output = Path(self.output.get().strip() or self.plan_video.parent/"AutoShort_Output")
             output.mkdir(parents=True,exist_ok=True)
             self.output.set(str(output))
@@ -606,23 +592,6 @@ class AutoShortApp:
                     err.seek(0)
                     raise RuntimeError(err.read()[-3000:] or "Falló un proceso de exportación.")
 
-    def isolate(self,video,start,end,folder):
-        source = folder/"source.wav"
-        self.execute_export([self.ffmpeg,"-v","error","-y","-ss",str(start),"-i",str(video),
-                             "-t",str(end-start),"-map","0:a:0","-vn","-ac","2","-ar","44100",str(source)])
-        stemdir = folder/"stems"
-        stemdir.mkdir()
-        cache = Path.home()/".autoshort"/"models"
-        cache.mkdir(parents=True,exist_ok=True)
-        self.execute_export([audio_separator_executable(),str(source),
-                             "--model_filename","UVR-MDX-NET-Inst_HQ_3.onnx",
-                             "--model_file_dir",str(cache),"--output_dir",str(stemdir),
-                             "--output_format","WAV","--single_stem","Vocals"])
-        stems = list(stemdir.glob("*.wav"))
-        if len(stems)!=1:
-            raise RuntimeError("El separador no entregó una única pista de voz.")
-        return stems[0]
-
     def export_worker(self,video,output,plan,info,scenes,settings):
         try:
             # Reuse scene analysis; fixed mode only needs it if smart was selected.
@@ -639,11 +608,7 @@ class AutoShortApp:
                 with tempfile.TemporaryDirectory(prefix=".autoshort-",dir=output) as folder:
                     folder=Path(folder)
                     temp=folder/"render.mp4"
-                    vocal=None
-                    if settings.vocals and info["audio"]:
-                        self.events.put(("status",f"Aislando voces del Short {index+1}; puede tardar."))
-                        vocal=self.isolate(video,a,b,folder)
-                    cmd=render_command(self.ffmpeg,video,info,a,b,settings,scenes,temp,anchors,vocal)
+                    cmd=render_command(self.ffmpeg,video,info,a,b,settings,scenes,temp,anchors)
                     self.events.put(("status",f"Exportando Short {index+1} de {total}"))
                     self.execute_export(cmd,lambda t:self.events.put(("rendering",100*(index+max(0,min(t/(b-a),.99)))/total)))
                     verify_output(self.ffprobe,temp,info,settings,b-a)
