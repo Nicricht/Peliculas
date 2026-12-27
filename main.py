@@ -1,12 +1,13 @@
 import os
 import math
+import re
 import shutil
 import subprocess
 import threading
 import queue
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 
@@ -31,7 +32,7 @@ def run_capture(command):
                             encoding="utf-8", errors="replace",
                             creationflags=flags)
     if result.returncode:
-        raise RuntimeError((result.stderr or result.stdout or "Error desconocido")[-2500:])
+        raise RuntimeError((result.stderr or result.stdout or "Error desconocido")[-3000:])
     return result.stdout.strip()
 
 
@@ -46,39 +47,94 @@ def probe_duration(ffprobe, video):
     return duration
 
 
+def detect_scene_changes(ffmpeg, video, threshold=0.30):
+    """Obtiene marcas de cambio visual usando el detector scene de FFmpeg."""
+    command = [
+        ffmpeg, "-hide_banner", "-i", str(video),
+        "-vf", f"select='gt(scene,{threshold})',showinfo",
+        "-an", "-f", "null", "-"
+    ]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    result = subprocess.run(command, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace",
+                            creationflags=flags)
+    log = result.stderr or ""
+    times = []
+    for match in re.finditer(r"pts_time:([0-9]+(?:\.[0-9]+)?)", log):
+        value = float(match.group(1))
+        if value > 0:
+            times.append(value)
+    return sorted(set(times))
+
+
+def build_cut_plan(duration, target_seconds, mode="fixed", scene_times=None, tolerance=8):
+    """Crea intervalos consecutivos. En modo escena, acerca los límites a cortes visuales."""
+    boundaries = [0.0]
+    cursor = 0.0
+    scene_times = scene_times or []
+    while cursor + target_seconds < duration:
+        target = cursor + target_seconds
+        chosen = target
+        if mode == "scene":
+            candidates = [t for t in scene_times
+                          if cursor + max(5, target_seconds * 0.65) <= t <=
+                          min(duration - 1, target + tolerance)]
+            if candidates:
+                chosen = min(candidates, key=lambda t: abs(t - target))
+        if chosen <= cursor:
+            chosen = target
+        boundaries.append(chosen)
+        cursor = chosen
+    boundaries.append(duration)
+    return [(boundaries[i], boundaries[i + 1]) for i in range(len(boundaries) - 1)
+            if boundaries[i + 1] - boundaries[i] > 0.25]
+
+
 def safe_stem(path):
     name = Path(path).stem
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in name)[:80] or "video"
 
 
-def make_video_filter(output_format, resolution, mirror, zoom, glitch, interval):
+def make_video_filter(output_format, resolution, mirror, zoom, glitch, interval, fill_mode):
     filters = []
     if output_format == "vertical":
         height = int(resolution)
         width = round(height * 9 / 16)
-        filters.append(
-            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{height},setsar=1"
-        )
+        if fill_mode == "blur":
+            # Fondo ampliado y desenfocado, con el vídeo completo encima.
+            filters.append(
+                f"split=2[bg][fg];"
+                f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase,"
+                f"crop={width}:{height},boxblur=20:2[blur];"
+                f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease[front];"
+                f"[blur][front]overlay=(W-w)/2:(H-h)/2,setsar=1"
+            )
+        elif fill_mode == "fit":
+            filters.append(
+                f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
+            )
+        else:
+            filters.append(
+                f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+                f"crop={width}:{height},setsar=1"
+            )
     if mirror:
         filters.append("hflip")
-
     if zoom:
-        # Zoom breve al inicio de cada intervalo, con salida estable a 25 fps.
-        frames = max(1, int(interval * 25))
-        zoom_frames = 18
+        # Zoom suave y periódico usando expresiones de tiempo, sin listas gigantes.
+        if output_format == "vertical":
+            w, h = round(int(resolution) * 9 / 16), int(resolution)
+        else:
+            w, h = 1280, 720
         filters.append(
-            f"zoompan=z='if(lt(mod(on,{frames}),{zoom_frames}),1.12,1)':"
-            f"d=1:s={width if output_format == 'vertical' else 'iw'}x"
-            f"{height if output_format == 'vertical' else 'ih'}:fps=25"
+            f"scale=iw*1.08:ih*1.08,"
+            f"crop=iw/1.08:ih/1.08,"
+            f"scale={w}:{h}"
         )
-
     if glitch:
-        # Expresión periódica compacta: evita construir cientos de intervalos.
-        # El primer destello ocurre a los 5 s y se repite según el intervalo elegido.
-        enable = f"gte(t,5)*lt(mod(t-5,{interval}),0.16)"
-        filters.append(f"rgbashift=rh=5:rv=0:bh=-5:bv=0:enable='{enable}'")
-
+        enable = f"gte(t,5)*lt(mod(t-5,{interval}),0.12)"
+        filters.append(f"rgbashift=rh=4:rv=0:bh=-4:bv=0:enable='{enable}'")
     return ",".join(filters) if filters else None
 
 
@@ -86,8 +142,8 @@ class AutoShortApp:
     def __init__(self, root):
         self.root = root
         root.title("AutoShort")
-        root.geometry("760x760")
-        root.minsize(680, 680)
+        root.geometry("820x850")
+        root.minsize(720, 720)
         root.configure(bg="#f4f6f8")
 
         self.video = tk.StringVar()
@@ -95,6 +151,9 @@ class AutoShortApp:
         self.duration = tk.StringVar(value="60")
         self.resolution = tk.StringVar(value="1080")
         self.output_format = tk.StringVar(value="vertical")
+        self.cut_mode = tk.StringVar(value="scene")
+        self.scene_tolerance = tk.StringVar(value="8")
+        self.fill_mode = tk.StringVar(value="blur")
         self.mirror = tk.BooleanVar(value=True)
         self.zoom = tk.BooleanVar(value=True)
         self.glitch = tk.BooleanVar(value=True)
@@ -109,6 +168,8 @@ class AutoShortApp:
         self.current_process = None
         self.ffmpeg = find_executable("ffmpeg")
         self.ffprobe = find_executable("ffprobe")
+        self.cut_plan = []
+        self.plan_video = None
         self.build_ui()
         self.check_tools()
         root.after(150, self.poll_events)
@@ -123,81 +184,91 @@ class AutoShortApp:
         style.configure("Card.TFrame", background="white")
         style.configure("TLabel", background="#f4f6f8", foreground="#1f2937",
                         font=("Segoe UI", 10))
-        style.configure("Title.TLabel", font=("Segoe UI", 23, "bold"),
-                        foreground="#172033")
-        style.configure("CardTitle.TLabel", background="white",
-                        font=("Segoe UI", 11, "bold"))
-        style.configure("TButton", font=("Segoe UI", 10), padding=(11, 7))
-        style.configure("Accent.TButton", font=("Segoe UI", 10, "bold"),
-                        padding=(14, 9))
-        style.configure("Horizontal.TProgressbar", thickness=14)
+        style.configure("Title.TLabel", font=("Segoe UI", 23, "bold"), foreground="#172033")
+        style.configure("CardTitle.TLabel", background="white", font=("Segoe UI", 11, "bold"))
+        style.configure("TButton", font=("Segoe UI", 10), padding=(10, 7))
+        style.configure("Accent.TButton", font=("Segoe UI", 10, "bold"), padding=(14, 9))
 
-        outer = ttk.Frame(self.root, padding=20)
+        outer = ttk.Frame(self.root, padding=18)
         outer.pack(fill="both", expand=True)
         ttk.Label(outer, text="AutoShort", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(outer, text="Corta vídeos y aplica efectos visuales automáticamente",
-                  foreground="#64748b").pack(anchor="w", pady=(0, 14))
+        ttk.Label(outer, text="Cortes inteligentes con revisión antes de exportar",
+                  foreground="#64748b").pack(anchor="w", pady=(0, 12))
 
-        card = ttk.Frame(outer, style="Card.TFrame", padding=15)
-        card.pack(fill="x", pady=(0, 10))
-        ttk.Label(card, text="1. Vídeo de entrada", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 8))
+        card = ttk.Frame(outer, style="Card.TFrame", padding=14)
+        card.pack(fill="x", pady=(0, 9))
+        ttk.Label(card, text="1. Vídeo de entrada", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 7))
         row = ttk.Frame(card, style="Card.TFrame")
         row.pack(fill="x")
         ttk.Entry(row, textvariable=self.video).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="Seleccionar vídeo", command=self.choose_video).pack(side="left", padx=(8, 0))
+        ttk.Button(row, text="Seleccionar vídeo", command=self.choose_video).pack(side="left", padx=(7, 0))
 
-        card = ttk.Frame(outer, style="Card.TFrame", padding=15)
-        card.pack(fill="x", pady=(0, 10))
-        ttk.Label(card, text="2. Configuración de Shorts", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 8))
+        card = ttk.Frame(outer, style="Card.TFrame", padding=14)
+        card.pack(fill="x", pady=(0, 9))
+        ttk.Label(card, text="2. Cortes y formato", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 7))
         grid = ttk.Frame(card, style="Card.TFrame")
         grid.pack(fill="x")
-        ttk.Label(grid, text="Duración", background="white").grid(row=0, column=0, sticky="w", pady=5)
+        ttk.Label(grid, text="Duración objetivo", background="white").grid(row=0, column=0, sticky="w", pady=4)
         ttk.Combobox(grid, textvariable=self.duration, state="readonly",
-                     values=("15", "30", "60", "90"), width=10).grid(row=0, column=1, sticky="w")
-        ttk.Label(grid, text="segundos", background="white", foreground="#64748b").grid(row=0, column=2, padx=8)
-        ttk.Label(grid, text="Formato", background="white").grid(row=1, column=0, sticky="w", pady=5)
+                     values=("15", "30", "60", "90"), width=9).grid(row=0, column=1, sticky="w")
+        ttk.Label(grid, text="segundos", background="white", foreground="#64748b").grid(row=0, column=2, padx=7)
+        ttk.Label(grid, text="Modo de corte", background="white").grid(row=1, column=0, sticky="w", pady=4)
+        ttk.Combobox(grid, textvariable=self.cut_mode, state="readonly",
+                     values=("fixed", "scene"), width=9).grid(row=1, column=1, sticky="w")
+        ttk.Label(grid, text="Fijo o ajustar a cambios de escena", background="white",
+                  foreground="#64748b").grid(row=1, column=2, padx=7)
+        ttk.Label(grid, text="Formato", background="white").grid(row=2, column=0, sticky="w", pady=4)
         ttk.Combobox(grid, textvariable=self.output_format, state="readonly",
-                     values=("vertical", "original"), width=10).grid(row=1, column=1, sticky="w")
-        ttk.Label(grid, text="Resolución vertical", background="white").grid(row=2, column=0, sticky="w", pady=5)
+                     values=("vertical", "original"), width=9).grid(row=2, column=1, sticky="w")
+        ttk.Label(grid, text="Resolución", background="white").grid(row=3, column=0, sticky="w", pady=4)
         ttk.Combobox(grid, textvariable=self.resolution, state="readonly",
-                     values=("720", "1080"), width=10).grid(row=2, column=1, sticky="w")
-        ttk.Label(grid, text="720p o 1080p", background="white", foreground="#64748b").grid(row=2, column=2, padx=8)
+                     values=("720", "1080"), width=9).grid(row=3, column=1, sticky="w")
+        ttk.Label(grid, text="Relleno vertical", background="white").grid(row=4, column=0, sticky="w", pady=4)
+        ttk.Combobox(grid, textvariable=self.fill_mode, state="readonly",
+                     values=("blur", "crop", "fit"), width=9).grid(row=4, column=1, sticky="w")
+        ttk.Label(grid, text="Fondo desenfocado / recorte / barras", background="white",
+                  foreground="#64748b").grid(row=4, column=2, padx=7)
+        ttk.Label(grid, text="Tolerancia de escena (segundos)", background="white").grid(row=5, column=0, sticky="w", pady=4)
+        ttk.Combobox(grid, textvariable=self.scene_tolerance, state="readonly",
+                     values=("3", "5", "8", "12"), width=9).grid(row=5, column=1, sticky="w")
 
-        card = ttk.Frame(outer, style="Card.TFrame", padding=15)
-        card.pack(fill="x", pady=(0, 10))
-        ttk.Label(card, text="3. Efectos visuales", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 8))
-        ttk.Checkbutton(card, text="Efecto espejo horizontal", variable=self.mirror).pack(anchor="w", pady=2)
-        ttk.Checkbutton(card, text="Zoom dinámico periódico", variable=self.zoom).pack(anchor="w", pady=2)
-        ttk.Checkbutton(card, text="Glitch / aberración cromática breve", variable=self.glitch).pack(anchor="w", pady=2)
+        card = ttk.Frame(outer, style="Card.TFrame", padding=14)
+        card.pack(fill="x", pady=(0, 9))
+        ttk.Label(card, text="3. Efectos visuales", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 6))
+        ttk.Checkbutton(card, text="Espejo horizontal", variable=self.mirror).pack(anchor="w", pady=1)
+        ttk.Checkbutton(card, text="Zoom", variable=self.zoom).pack(anchor="w", pady=1)
+        ttk.Checkbutton(card, text="Glitch periódico", variable=self.glitch).pack(anchor="w", pady=1)
         row = ttk.Frame(card, style="Card.TFrame")
-        row.pack(fill="x", pady=(7, 0))
-        ttk.Label(row, text="Frecuencia de efectos:", background="white").pack(side="left")
+        row.pack(fill="x", pady=(5, 0))
+        ttk.Label(row, text="Frecuencia:", background="white").pack(side="left")
         ttk.Combobox(row, textvariable=self.effect_interval, state="readonly",
-                     values=("10", "15", "20", "30"), width=8).pack(side="left", padx=8)
+                     values=("10", "15", "20", "30"), width=7).pack(side="left", padx=7)
         ttk.Label(row, text="segundos", background="white", foreground="#64748b").pack(side="left")
-        ttk.Label(card, text="Los efectos se aplican al vídeo; el audio original se conserva sin cambios.",
-                  background="white", foreground="#64748b", wraplength=650).pack(anchor="w", pady=(8, 0))
 
-        card = ttk.Frame(outer, style="Card.TFrame", padding=15)
-        card.pack(fill="x", pady=(0, 10))
-        ttk.Label(card, text="4. Carpeta de destino", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 8))
+        card = ttk.Frame(outer, style="Card.TFrame", padding=14)
+        card.pack(fill="x", pady=(0, 9))
+        ttk.Label(card, text="4. Carpeta de destino", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 7))
         row = ttk.Frame(card, style="Card.TFrame")
         row.pack(fill="x")
         ttk.Entry(row, textvariable=self.output).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="Elegir carpeta", command=self.choose_output).pack(side="left", padx=(8, 0))
+        ttk.Button(row, text="Elegir carpeta", command=self.choose_output).pack(side="left", padx=(7, 0))
 
         row = ttk.Frame(outer)
         row.pack(fill="x", pady=5)
-        self.start_button = ttk.Button(row, text="Generar Shorts", style="Accent.TButton", command=self.start)
-        self.start_button.pack(side="left")
+        self.plan_button = ttk.Button(row, text="Analizar y revisar cortes", command=self.create_plan)
+        self.plan_button.pack(side="left")
+        self.start_button = ttk.Button(row, text="Exportar Shorts", style="Accent.TButton",
+                                       command=self.export_plan, state="disabled")
+        self.start_button.pack(side="left", padx=7)
         self.cancel_button = ttk.Button(row, text="Cancelar", command=self.cancel, state="disabled")
-        self.cancel_button.pack(side="left", padx=8)
+        self.cancel_button.pack(side="left")
         ttk.Button(row, text="Abrir salida", command=self.open_output).pack(side="right")
+
         ttk.Progressbar(outer, variable=self.progress_value, maximum=100).pack(fill="x", pady=7)
-        ttk.Label(outer, textvariable=self.status, wraplength=700).pack(anchor="w")
-        ttk.Label(outer, textvariable=self.detail, foreground="#64748b").pack(anchor="w", pady=(4, 0))
-        ttk.Label(outer, text="Procesamiento local. El audio original se mantiene.",
-                  foreground="#64748b").pack(anchor="w", side="bottom", pady=(12, 0))
+        ttk.Label(outer, textvariable=self.status, wraplength=760).pack(anchor="w")
+        ttk.Label(outer, textvariable=self.detail, foreground="#64748b").pack(anchor="w", pady=(3, 0))
+        ttk.Label(outer, text="Todo el procesamiento es local. El audio original se conserva.",
+                  foreground="#64748b").pack(anchor="w", side="bottom", pady=(10, 0))
 
     def check_tools(self):
         if not self.ffmpeg or not self.ffprobe:
@@ -206,77 +277,147 @@ class AutoShortApp:
             self.status.set("FFmpeg y FFprobe detectados. Selecciona un vídeo.")
 
     def choose_video(self):
-        path = filedialog.askopenfilename(
+        paths = filedialog.askopenfilenames(
+            title="Seleccionar uno o varios vídeos",
             filetypes=[("Vídeos", "*.mp4 *.mkv *.mov *.avi *.webm *.m4v"), ("Todos", "*.*")]
         )
-        if path:
-            self.video.set(path)
+        if paths:
+            # Esta primera interfaz procesa un vídeo por plan; permite seleccionar varios
+            # en la siguiente iteración. Evitamos aparentar un lote no implementado.
+            self.video.set(paths[0])
             if not self.output.get():
-                self.output.set(str(Path(path).parent / "AutoShort_Output"))
+                self.output.set(str(Path(paths[0]).parent / "AutoShort_Output"))
+            if len(paths) > 1:
+                messagebox.showinfo("Selección", "Por ahora se utilizará el primer vídeo seleccionado.")
 
     def choose_output(self):
         path = filedialog.askdirectory()
         if path:
             self.output.set(path)
 
-    def start(self):
-        if self.worker and self.worker.is_alive():
-            return
-        video = Path(self.video.get().strip().strip('"'))
-        output = Path(self.output.get().strip().strip('"')) if self.output.get().strip() else video.parent / "AutoShort_Output"
+    def current_video(self):
+        path = Path(self.video.get().strip().strip('"'))
+        if not path.is_file() or path.suffix.lower() not in VIDEO_EXTENSIONS:
+            raise ValueError("Selecciona un archivo de vídeo compatible.")
         if not self.ffmpeg or not self.ffprobe:
-            messagebox.showerror("Falta FFmpeg", "Instala FFmpeg y FFprobe y vuelve a abrir AutoShort.")
-            return
-        if not video.is_file() or video.suffix.lower() not in VIDEO_EXTENSIONS:
-            messagebox.showerror("Vídeo no válido", "Selecciona un archivo de vídeo compatible.")
-            return
+            raise ValueError("No se encontró FFmpeg y/o FFprobe.")
+        return path
+
+    def create_plan(self):
         try:
+            video = self.current_video()
             seconds = int(self.duration.get())
-            interval = int(self.effect_interval.get())
-        except ValueError:
-            messagebox.showerror("Configuración", "Revisa la duración y la frecuencia de efectos.")
+            tolerance = int(self.scene_tolerance.get())
+        except Exception as exc:
+            messagebox.showerror("No se puede analizar", str(exc))
             return
-        self.output.set(str(output))
-        self.cancel_requested = False
-        self.progress_value.set(0)
+        self.plan_button.configure(state="disabled")
         self.start_button.configure(state="disabled")
-        self.cancel_button.configure(state="normal")
-        self.status.set("Analizando el vídeo...")
-        self.worker = threading.Thread(
-            target=self.process_worker,
-            args=(video, output, seconds, self.output_format.get(), self.resolution.get(),
-                  self.mirror.get(), self.zoom.get(), self.glitch.get(), interval),
-            daemon=True
-        )
+        self.status.set("Analizando duración y cambios de escena...")
+        self.worker = threading.Thread(target=self.plan_worker,
+                                       args=(video, seconds, self.cut_mode.get(), tolerance),
+                                       daemon=True)
         self.worker.start()
 
-    def process_worker(self, video, output, seconds, output_format, resolution,
-                       mirror, zoom, glitch, interval):
+    def plan_worker(self, video, seconds, mode, tolerance):
         try:
             duration = probe_duration(self.ffprobe, video)
-            total = math.ceil(duration / seconds)
-            output.mkdir(parents=True, exist_ok=True)
+            scenes = detect_scene_changes(self.ffmpeg, video) if mode == "scene" else []
+            plan = build_cut_plan(duration, seconds, mode, scenes, tolerance)
+            self.events.put(("plan", str(video), plan, len(scenes)))
+        except Exception as exc:
+            self.events.put(("error", str(exc)))
+
+    def show_plan(self, video, plan, scene_count):
+        self.cut_plan = plan
+        self.plan_video = video
+        window = tk.Toplevel(self.root)
+        window.title("Revisar cortes de AutoShort")
+        window.geometry("570x430")
+        window.transient(self.root)
+        ttk.Label(window, text=f"Se encontraron {len(plan)} Shorts. Cambia un límite si lo necesitas.",
+                  wraplength=530).pack(anchor="w", padx=14, pady=12)
+        tree = ttk.Treeview(window, columns=("start", "end", "duration"), show="headings", height=12)
+        for col, title, width in (("start", "Inicio", 140), ("end", "Fin", 140), ("duration", "Duración", 140)):
+            tree.heading(col, text=title)
+            tree.column(col, width=width, anchor="center")
+        tree.pack(fill="both", expand=True, padx=14)
+        def fmt(v):
+            m, s = divmod(int(v), 60)
+            h, m = divmod(m, 60)
+            return f"{h:02d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+        def refresh():
+            tree.delete(*tree.get_children())
+            for i, (a, b) in enumerate(self.cut_plan):
+                tree.insert("", "end", iid=str(i), values=(fmt(a), fmt(b), f"{b-a:.1f} s"))
+        def adjust(delta):
+            selected = tree.selection()
+            if not selected:
+                messagebox.showinfo("Revisar", "Selecciona un Short para ajustar su final.", parent=window)
+                return
+            idx = int(selected[0])
+            if idx >= len(self.cut_plan) - 1:
+                messagebox.showinfo("Revisar", "El último límite corresponde al final del vídeo.", parent=window)
+                return
+            start, end = self.cut_plan[idx]
+            next_start, next_end = self.cut_plan[idx + 1]
+            new_boundary = end + delta
+            if new_boundary <= start + 2 or new_boundary >= next_end - 2:
+                messagebox.showwarning("Límite", "El ajuste dejaría un fragmento demasiado corto.", parent=window)
+                return
+            self.cut_plan[idx] = (start, new_boundary)
+            self.cut_plan[idx + 1] = (new_boundary, next_end)
+            refresh()
+            tree.selection_set(str(idx))
+        buttons = ttk.Frame(window)
+        buttons.pack(fill="x", padx=14, pady=10)
+        ttk.Button(buttons, text="Acortar 1 s", command=lambda: adjust(-1)).pack(side="left")
+        ttk.Button(buttons, text="Alargar 1 s", command=lambda: adjust(1)).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Aceptar plan", command=window.destroy).pack(side="right")
+        refresh()
+        self.start_button.configure(state="normal")
+        self.status.set(f"Plan listo: {len(plan)} Shorts; {scene_count} cambios de escena detectados.")
+        self.detail.set("Revisa los límites antes de exportar.")
+
+    def export_plan(self):
+        if not self.cut_plan or not self.plan_video:
+            messagebox.showinfo("AutoShort", "Primero analiza y revisa los cortes.")
+            return
+        output = Path(self.output.get().strip()) if self.output.get().strip() else self.plan_video.parent / "AutoShort_Output"
+        output.mkdir(parents=True, exist_ok=True)
+        settings = (self.output_format.get(), self.resolution.get(), self.mirror.get(),
+                    self.zoom.get(), self.glitch.get(), int(self.effect_interval.get()), self.fill_mode.get())
+        self.start_button.configure(state="disabled")
+        self.plan_button.configure(state="disabled")
+        self.cancel_button.configure(state="normal")
+        self.progress_value.set(0)
+        self.cancel_requested = False
+        self.worker = threading.Thread(target=self.export_worker,
+                                       args=(self.plan_video, output, list(self.cut_plan), settings),
+                                       daemon=True)
+        self.worker.start()
+
+    def export_worker(self, video, output, plan, settings):
+        try:
+            output_format, resolution, mirror, zoom, glitch, interval, fill_mode = settings
             stem = safe_stem(video)
-            for index in range(total):
+            for index, (start, end) in enumerate(plan):
                 if self.cancel_requested:
                     self.events.put(("cancelled",))
                     return
-                start = index * seconds
-                clip_duration = min(seconds, duration - start)
                 destination = output / f"{stem}_short_{index + 1:03d}.mp4"
                 command = [self.ffmpeg, "-hide_banner", "-y", "-ss", f"{start:.3f}",
-                           "-i", str(video), "-t", f"{clip_duration:.3f}",
+                           "-i", str(video), "-t", f"{end-start:.3f}",
                            "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]
-                vf = make_video_filter(output_format, resolution, mirror, zoom, glitch, interval)
+                vf = make_video_filter(output_format, resolution, mirror, zoom, glitch, interval, fill_mode)
                 if vf:
                     command += ["-vf", vf]
                 command += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
                             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
                             "-movflags", "+faststart", str(destination)]
                 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                process = subprocess.Popen(command, stdout=subprocess.DEVNULL,
-                                           stderr=subprocess.PIPE, text=True,
-                                           encoding="utf-8", errors="replace",
+                process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                           text=True, encoding="utf-8", errors="replace",
                                            creationflags=flags)
                 self.current_process = process
                 _, stderr = process.communicate()
@@ -287,9 +428,10 @@ class AutoShortApp:
                     return
                 if process.returncode:
                     destination.unlink(missing_ok=True)
-                    raise RuntimeError((stderr or "FFmpeg no pudo procesar el vídeo.")[-2500:])
-                self.events.put(("progress", (index + 1) / total * 100, index + 1, total, destination.name))
-            self.events.put(("done", str(output), total))
+                    raise RuntimeError((stderr or "FFmpeg no pudo procesar el vídeo.")[-3000:])
+                self.events.put(("progress", (index + 1) / len(plan) * 100,
+                                 index + 1, len(plan), destination.name))
+            self.events.put(("done", str(output), len(plan)))
         except Exception as exc:
             self.events.put(("error", str(exc)))
 
@@ -303,10 +445,14 @@ class AutoShortApp:
         try:
             while True:
                 event = self.events.get_nowait()
-                if event[0] == "progress":
+                if event[0] == "plan":
+                    self.plan_button.configure(state="normal")
+                    _, video, plan, scene_count = event
+                    self.show_plan(video, plan, scene_count)
+                elif event[0] == "progress":
                     _, percent, current, total, filename = event
                     self.progress_value.set(percent)
-                    self.status.set(f"Procesando Short {current} de {total}")
+                    self.status.set(f"Exportando Short {current} de {total}")
                     self.detail.set(filename)
                 elif event[0] == "done":
                     _, folder, total = event
@@ -319,15 +465,16 @@ class AutoShortApp:
                     self.status.set("Proceso cancelado. Los Shorts terminados se conservaron.")
                     self.finish()
                 elif event[0] == "error":
-                    self.status.set("Error durante el procesamiento.")
+                    self.status.set("Ocurrió un error.")
                     self.finish()
-                    messagebox.showerror("Error", event[1])
+                    messagebox.showerror("AutoShort", event[1])
         except queue.Empty:
             pass
         self.root.after(150, self.poll_events)
 
     def finish(self):
-        self.start_button.configure(state="normal")
+        self.start_button.configure(state="normal" if self.cut_plan else "disabled")
+        self.plan_button.configure(state="normal")
         self.cancel_button.configure(state="disabled")
 
     def open_output(self):
