@@ -166,6 +166,24 @@ def build_keep_intervals(duration, pauses, min_silence=1.0, keep_silence=0.25, m
         intervals.append((cursor,duration))
     return [(a,b) for a,b in intervals if b-a > 0.01] or [(0.0,duration)]
 
+
+def align_intervals_to_frames(intervals, fps):
+    """Snap paired audio/video edit points to the source video frame grid."""
+    try:
+        numerator, denominator = map(int, str(fps).split("/"))
+        rate = numerator / denominator
+        if rate <= 0:
+            return intervals
+    except (ValueError, ZeroDivisionError):
+        return intervals
+    aligned=[]
+    for start,end in intervals:
+        a=max(0.0,round(start*rate)/rate)
+        b=max(a,round(end*rate)/rate)
+        if b-a > 0.01:
+            aligned.append((a,b))
+    return aligned
+
 def kept_duration(intervals):
     return sum(end-start for start,end in intervals)
 
@@ -534,6 +552,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
     trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
     if trim_silence:
         intervals=build_keep_intervals(end-start,audio_pauses,settings.silence_min,settings.silence_keep,settings.silence_margin)
+        intervals=align_intervals_to_frames(intervals,info.get('fps','30'))
         parts=[]
         for index,(a,b) in enumerate(intervals):
             parts.append("[0:{}]trim=start={:.6f}:end={:.6f},setpts=PTS-STARTPTS[v{}]".format(info.get("video_index"),a,b,index))
@@ -985,6 +1004,7 @@ class AutoShortApp:
                 destination = output/f"{safe_stem(video)}_short_{index+1:03d}.mp4"
                 clip_pauses=[(max(0.0,x-a),min(b-a,y-a)) for x,y in all_pauses if y>a and x<b]
                 keep_intervals=build_keep_intervals(b-a,clip_pauses,settings.silence_min,settings.silence_keep,settings.silence_margin) if info["audio"] and settings.remove_silence else [(0.0,b-a)]
+                keep_intervals=align_intervals_to_frames(keep_intervals,info.get('fps','30'))
                 expected_duration=kept_duration(keep_intervals)
                 if resume_allowed and destination.is_file():
                     try:
