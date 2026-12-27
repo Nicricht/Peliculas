@@ -537,7 +537,11 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         parts=[]
         for index,(a,b) in enumerate(intervals):
             parts.append("[0:{}]trim=start={:.6f}:end={:.6f},setpts=PTS-STARTPTS[v{}]".format(info.get("video_index"),a,b,index))
-            parts.append("[0:a:0]atrim=start={:.6f}:end={:.6f},asetpts=PTS-STARTPTS[a{}]".format(a,b,index))
+            fade=min(0.01,(b-a)/4)
+            audio_filter=("atrim=start={:.6f}:end={:.6f},asetpts=PTS-STARTPTS,"
+                          "afade=t=in:st=0:d={:.6f},afade=t=out:st={:.6f}:d={:.6f}")
+            parts.append("[0:a:0]{}[a{}]".format(
+                audio_filter.format(a,b,fade,max(0.0,b-a-fade),fade),index))
         concat_inputs="".join("[v{}][a{}]".format(i,i) for i in range(len(intervals)))
         parts.append("{}concat=n={}:v=1:a=1[vcat][acat]".format(concat_inputs,len(intervals)))
         if layered:
@@ -959,7 +963,17 @@ class AutoShortApp:
             all_pauses=[]
             if info["audio"] and settings.remove_silence:
                 self.events.put(("status","Detectando silencios largos para conservar 0,25 s de pausa..."))
-                all_pauses=detect_audio_pauses(self.ffmpeg,video,info["duration"],min_silence=settings.silence_min)
+                all_pauses=detect_audio_pauses(self.ffmpeg,video,info["duration"],noise_db=settings.silence_noise_db,min_silence=settings.silence_min)
+                if settings.silence_review and all_pauses:
+                    approved=threading.Event()
+                    decision={"approved":False}
+                    self.events.put(("silence_review",all_pauses,approved,decision))
+                    while not approved.wait(0.2):
+                        if self.cancel_requested.is_set():
+                            raise InterruptedError
+                    if not decision["approved"]:
+                        self.events.put(("cancelled",))
+                        return
             completed = 0
             total = len(plan)
             for index,(a,b) in enumerate(plan):
@@ -1074,6 +1088,16 @@ class AutoShortApp:
                         os.startfile(event[1])
                     except (AttributeError,OSError):
                         self.detail.set(event[1])
+                elif kind=="silence_review":
+                    pauses,approved,decision=event[1],event[2],event[3]
+                    preview="\\n".join("{:.2f}s - {:.2f}s ({:.2f}s)".format(a,b,b-a) for a,b in pauses[:25])
+                    extra="\\n... y {} intervalos más.".format(len(pauses)-25) if len(pauses)>25 else ""
+                    answer=messagebox.askyesno(
+                        "Revisar silencios",
+                        "Se detectaron {} intervalos acústicos.\\n\\n{}{}\\n\\n¿Aplicar estos cortes?".format(len(pauses),preview,extra)
+                    )
+                    decision["approved"]=answer
+                    approved.set()
                 elif kind=="status":
                     self.status.set(event[1])
                 elif kind=="rendering":
