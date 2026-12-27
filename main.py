@@ -157,8 +157,8 @@ class AutoShortApp:
         self.output_format = tk.StringVar(value="vertical")
         self.cut_mode = tk.StringVar(value="scene")
         self.scene_tolerance = tk.StringVar(value="8")
-        self.fill_mode = tk.StringVar(value="blur")
-        self.mirror = tk.BooleanVar(value=True)
+        self.fill_mode = tk.StringVar(value="crop")
+        self.mirror = tk.BooleanVar(value=False)
         self.zoom = tk.BooleanVar(value=True)
         self.glitch = tk.BooleanVar(value=True)
         self.effect_interval = tk.StringVar(value="15")
@@ -271,14 +271,20 @@ class AutoShortApp:
         self.cancel_button.pack(side="left")
         ttk.Button(row, text="Abrir salida", command=self.open_output).pack(side="right")
 
-        ttk.Label(outer, text="5. Progreso de generación", font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(9, 3))
-        stats = ttk.Frame(outer)
+        # Panel de progreso integrado en la ventana principal: no abre pestañas ni ventanas adicionales.
+        progress_card = ttk.Frame(outer, style="Card.TFrame", padding=12)
+        progress_card.pack(fill="x", pady=(9, 0))
+        stats = ttk.Frame(progress_card, style="Card.TFrame")
         stats.pack(fill="x")
-        ttk.Label(stats, textvariable=self.videos_total, font=("Segoe UI", 10, "bold")).pack(side="left")
-        ttk.Label(stats, textvariable=self.videos_created, font=("Segoe UI", 10, "bold")).pack(side="right")
-        ttk.Progressbar(outer, variable=self.progress_value, maximum=100).pack(fill="x", pady=7)
-        ttk.Label(outer, textvariable=self.progress_text, foreground="#475569").pack(anchor="w")
-        ttk.Label(outer, textvariable=self.status, wraplength=760).pack(anchor="w", pady=(4, 0))
+        ttk.Label(stats, text="Progreso de generación", style="CardTitle.TLabel").pack(side="left")
+        ttk.Label(stats, textvariable=self.videos_total,
+                  background="white", font=("Segoe UI", 10, "bold")).pack(side="right", padx=(8, 0))
+        ttk.Label(progress_card, textvariable=self.videos_created,
+                  background="white", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(7, 0))
+        ttk.Progressbar(progress_card, variable=self.progress_value, maximum=100).pack(fill="x", pady=7)
+        ttk.Label(progress_card, textvariable=self.progress_text,
+                  background="white", foreground="#475569").pack(anchor="w")
+        ttk.Label(outer, textvariable=self.status, wraplength=760).pack(anchor="w", pady=(7, 0))
         ttk.Label(outer, textvariable=self.detail, foreground="#64748b").pack(anchor="w", pady=(3, 0))
         ttk.Label(outer, text="Todo el procesamiento es local. El audio original se conserva.",
                   foreground="#64748b").pack(anchor="w", side="bottom", pady=(10, 0))
