@@ -1,118 +1,103 @@
-# AutoShort v1.0
+# AutoShort — cortes y encuadre inteligentes
 
-Aplicación de escritorio para Windows que divide un vídeo local en varios Shorts MP4.
+Aplicación local para Windows. Requisitos básicos: Python 3.10+, Tkinter,
+FFmpeg y FFprobe disponibles en PATH. No necesita GPU, API ni transcripción.
 
-## Qué hace
+## Iniciar
 
-- Permite seleccionar un vídeo local.
-- Divide el vídeo en fragmentos de duración objetivo de 15, 30, 60 o 90 segundos.
-- Puede mantener cortes fijos o acercar los límites a cambios de escena detectados por FFmpeg.
-- Permite revisar el plan de cortes antes de exportar y alargar/acortar el límite entre dos Shorts en pasos de un segundo.
-- Puede conservar el formato original o convertir cada fragmento a vertical 9:16.
-- En vertical permite recorte central, ajuste completo con barras o fondo ampliado y desenfocado.
-- Conserva la primera pista de audio disponible (incluida la música que venga mezclada con las voces).
-- Permite activar el efecto espejo horizontal.
-- Permite aplicar zoom breve y glitch cromático periódico.
-- Permite configurar la frecuencia de los efectos (10, 15, 20 o 30 segundos).
-- Permite elegir resolución vertical 720x1280 o 1080x1920.
-- Guarda los fragmentos en una carpeta seleccionada.
-- Muestra cuántos Shorts se planificaron, cuántos se han creado y el porcentaje de avance.
-- Muestra progreso y permite cancelar el proceso.
-- Aplica un acabado visual moderado con ajuste de contraste, saturación y nitidez.
+Haz doble clic en Iniciar_AutoShort.bat o ejecuta:
 
-## Qué NO hace esta primera versión
+    py main.py
 
-- No selecciona automáticamente los momentos más interesantes.
-- No detecta escenas para decidir dónde cortar.
-- No añade subtítulos ni música adicional.
-- No elimina automáticamente la música que ya venga mezclada con las voces. Para separar voces y música se necesita un modelo de separación de fuentes; se evaluará como función opcional en otra versión.
-- Los efectos zoom y glitch son visuales y se aplican según la configuración; no detectan momentos narrativamente importantes.
-- El acabado de contraste, saturación y nitidez es moderado y puede variar según el material original; conviene revisar el resultado.
-- El modo de escena usa el filtro `scene` de FFmpeg. Detecta cambios visuales, no comprende la historia ni garantiza que el corte sea el mejor.
-- La revisión permite modificar los límites entre fragmentos y abrir una vista previa ligera de hasta 8 segundos del segmento seleccionado con el reproductor predeterminado de Windows. Esta vista previa sirve para revisar el contenido del corte; todavía no reproduce todos los efectos ni el encuadre final de exportación.
-- No publica directamente en redes sociales.
-- En modo vertical utiliza un recorte centrado. En vídeos horizontales puede cortar partes de los lados.
-
-## Requisitos
-
-1. Windows 10 u 11.
-2. Python 3.10 o posterior.
-3. FFmpeg y FFprobe disponibles en PATH.
-
-No requiere instalar paquetes Python adicionales. Tkinter normalmente viene incluido con Python para Windows.
-
-## Instalar Python
-
-Descarga Python desde:
-https://www.python.org/downloads/windows/
-
-Durante la instalación marca **Add python.exe to PATH**. Tkinter debe estar incluido en la instalación estándar.
-
-## Instalar FFmpeg
-
-Una forma sencilla es instalarlo con winget desde PowerShell:
-
-```powershell
-winget install Gyan.FFmpeg
-```
-
-Cierra y vuelve a abrir PowerShell después de instalarlo. Comprueba:
-
-```powershell
-ffmpeg -version
-ffprobe -version
-```
-
-Si winget no está disponible, consulta:
-https://ffmpeg.org/download.html
-y selecciona una compilación de Windows confiable.
-
-AutoShort también busca FFmpeg en `C:\ffmpeg\bin` y `C:\Program Files\FFmpeg\bin`.
-
-## Ejecutar
-
-1. Extrae el ZIP en una carpeta.
-2. Haz doble clic en `Iniciar_AutoShort.bat`.
-
-O desde PowerShell:
-
-```powershell
-py -3 main.py
-```
+Si falta FFmpeg: winget install Gyan.FFmpeg
+Cierra y abre la terminal después de instalarlo. Comprueba ffmpeg -version
+y ffprobe -version.
 
 ## Uso
 
-1. Selecciona el vídeo.
-2. Selecciona la duración de cada Short.
-3. Selecciona formato vertical 9:16 o formato original.
-4. Selecciona la resolución si elegiste vertical.
-5. Selecciona la carpeta de salida.
-6. Pulsa **Generar Shorts**.
+1. Selecciona un vídeo y una carpeta de salida.
+2. Escoge la duración objetivo (15, 30, 60 o 90 segundos).
+3. Selecciona el modo:
+   - fixed: divide todo el vídeo en orden.
+   - scene: conserva todo el vídeo, ajustando los límites a cambios visuales.
+   - adaptive: usa el detector adaptativo de PySceneDetect (opcional).
+   - highlights: elige hasta N momentos por densidad de cortes y picos de audio.
+     No conserva todo el metraje; la puntuación es heurística, no comprende la historia.
+4. Elige vertical (720x1280 o 1080x1920) u original (dimensiones de origen).
+5. Escoge encuadre: crop = recorte central; fit = vídeo completo con barras negras;
+   smart = recorte horizontal por escena priorizando el rostro más grande.
+   No existe relleno con blur. Smart vuelve al centro si no detecta rostros,
+   no sigue al personaje de forma continua ni identifica al hablante.
+6. Configura espejo (opcional), zoom suave y glitch (desactivado por defecto).
+   Los efectos se alternan cuando ambos están activos y se acercan a los cambios
+   detectados próximos a su cadencia. No se aplica zoom permanente.
+7. Pulsa Analizar vídeo. Revisa la tabla en la ventana principal.
+   Puedes ajustar el límite final de un Short un segundo y previsualizar
+   sus primeros ocho segundos en el reproductor de Windows.
+   La vista previa usa los efectos y el encuadre seleccionados, pero conserva
+   el audio original y su duración puede impedir que aparezcan ciertos efectos.
+8. Pulsa Exportar Shorts. El contador muestra total, creados y pendientes.
+   Solo se cuentan los archivos después de verificarlos con FFprobe.
+   La barra también avanza durante la codificación de cada vídeo.
+   Cancelar detiene el proceso de exportación activo y conserva archivos terminados.
+   Una detección de rostros o escena en curso puede tardar en finalizar.
 
-Los archivos se nombran `nombre_video_short_001.mp4`, `nombre_video_short_002.mp4`, etc.
+## Opcionales (no son necesarios para los modos básicos)
 
-## Calidad y precisión
+Encuadre smart:
+    py -m pip install opencv-python
 
-Para obtener cortes precisos, AutoShort vuelve a codificar cada fragmento con H.264 y AAC. Esto consume más CPU que copiar el flujo sin recodificar, pero permite aplicar el recorte vertical y obtener cortes más precisos.
+Detector adaptive:
+    py -m pip install scenedetect opencv-python
 
-El último fragmento puede durar menos que la duración seleccionada.
+Aislar voces (CPU):
+    py -m pip install "audio-separator[cpu]"
 
-## Privacidad
+El último requiere más espacio, memoria y tiempo. Puede necesitar acceso a
+Internet para instalar paquetes y descargar el modelo la primera vez.
+Se utiliza UVR-MDX-NET-Inst_HQ_3.onnx y se almacena el modelo en
+%USERPROFILE%\.autoshort\models. El vídeo se procesa localmente.
+La separación de voces no garantiza eliminar toda la música: puede afectar
+diálogos, ruido ambiente o efectos. No se activa automáticamente.
+Si la separación falla se detiene la exportación en vez de guardar un resultado
+que finja tener la música eliminada. La vista previa no realiza esta separación.
 
-El procesamiento se realiza localmente mediante FFmpeg. Los vídeos no se suben a ningún servidor.
+## Rendimiento y calidad
 
-## Estructura
+Analiza escenas a resolución reducida (320 píxeles de ancho), procesa los
+Shorts consecutivamente y codifica el vídeo una sola vez por salida.
+Se utilizan H.264, AAC, preset veryfast y CRF 21. Los archivos temporales
+se eliminan tras cada render. Se comprueban dimensiones, duración y presencia
+de audio antes de reemplazar el MP4 final; esto no sustituye la revisión visual.
+Los archivos existentes del mismo nombre se reemplazan tras una exportación válida.
+Se conserva la primera pista de audio, salvo que se active aislamiento.
+No se descargan vídeos ni música, no se crean subtítulos ni se publica en redes.
+No se elimina automáticamente cada pausa ni se interpreta el diálogo.
 
-```text
-AutoShort/
-├── main.py
-├── Iniciar_AutoShort.bat
-├── LEEME.txt
-└── src/
-```
+## Referencias y reutilización
 
+- HypeCut (MIT declarado en README): inspiración para puntuar ventanas con
+  intensidad de audio EBU R128 y cambios de escena; implementación propia.
+  https://github.com/shubandaniil-beep/hypecut
+- PySceneDetect (BSD-3-Clause): integración opcional mediante su API Python.
+  https://github.com/Breakthrough/PySceneDetect
+- FrameShift (MIT): inspiración para encuadre fijo por escena; implementación
+  propia con OpenCV y rostros Haar, sin copiar su código ni sus modelos.
+  https://github.com/fralapo/FrameShift
+- Auto-Editor y LosslessCut: referencias de análisis y exportación eficiente.
+  No se incorporan como dependencias; el recorte/efectos requieren codificar.
+  https://github.com/WyattBlue/auto-editor
+  https://github.com/mifi/lossless-cut
+- FFmpeg (LGPL/GPL según compilación): motor externo de vídeo y audio.
+  https://github.com/FFmpeg/FFmpeg
+- Audio Separator (MIT): CLI opcional de separación mediante UVR/MDX-Net.
+  Créditos a Audio Separator, Ultimate Vocal Remover y desarrolladores MDX-Net.
+  https://github.com/nomadkaraoke/python-audio-separator
+  https://github.com/Anjok07/ultimatevocalremovergui
 
-### Cambios de interfaz recientes
-- El contador de Shorts planificados y creados permanece integrado en la ventana principal, debajo de los controles de exportación. No se abre una pestaña adicional.
-- El modo de relleno vertical predeterminado ahora es `crop`, para llenar el lienzo 9:16 sin bandas desenfocadas.
-- El espejo horizontal queda desactivado de forma predeterminada para no invertir textos ni elementos de la película.
+## Pruebas
+
+    py -m unittest -v test_autoshort
+
+Verifica planificación, puntuación, cadencia y exportaciones sintéticas con
+FFmpeg, incluyendo vídeo sin audio. No requiere los paquetes opcionales.
