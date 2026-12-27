@@ -50,17 +50,8 @@ Encuadre smart:
 Detector adaptive:
     py -m pip install scenedetect opencv-python
 
-Aislar voces (CPU):
-    py -m pip install "audio-separator[cpu]"
+AutoShort no utiliza modelos de IA ni separa voces de música. Conserva la pista de audio original del vídeo.
 
-El último requiere más espacio, memoria y tiempo. Puede necesitar acceso a
-Internet para instalar paquetes y descargar el modelo la primera vez.
-Se utiliza UVR-MDX-NET-Inst_HQ_3.onnx y se almacena el modelo en
-%USERPROFILE%\.autoshort\models. El vídeo se procesa localmente.
-La separación de voces no garantiza eliminar toda la música: puede afectar
-diálogos, ruido ambiente o efectos. No se activa automáticamente.
-Si la separación falla se detiene la exportación en vez de guardar un resultado
-que finja tener la música eliminada. La vista previa no realiza esta separación.
 
 ## Rendimiento y calidad
 
@@ -71,7 +62,7 @@ se eliminan tras cada render. Se comprueban dimensiones, duración y presencia
 de audio antes de reemplazar el MP4 final; esto no sustituye la revisión visual.
 Los archivos existentes del mismo nombre se reemplazan tras una exportación válida.
 Se conserva la primera pista de audio, salvo que se active aislamiento.
-No se descargan vídeos ni música, no se crean subtítulos ni se publica en redes.
+No se utilizan modelos neuronales, IA generativa, APIs ni servicios externos. No se descargan vídeos ni música, no se crean subtítulos ni se publica en redes. La pista de audio original se conserva sin separar voces e instrumentos.
 No se elimina automáticamente cada pausa ni se interpreta el diálogo.
 
 ## Referencias y reutilización
@@ -90,10 +81,6 @@ No se elimina automáticamente cada pausa ni se interpreta el diálogo.
   https://github.com/mifi/lossless-cut
 - FFmpeg (LGPL/GPL según compilación): motor externo de vídeo y audio.
   https://github.com/FFmpeg/FFmpeg
-- Audio Separator (MIT): CLI opcional de separación mediante UVR/MDX-Net.
-  Créditos a Audio Separator, Ultimate Vocal Remover y desarrolladores MDX-Net.
-  https://github.com/nomadkaraoke/python-audio-separator
-  https://github.com/Anjok07/ultimatevocalremovergui
 
 ## Pruebas
 
@@ -101,3 +88,8 @@ No se elimina automáticamente cada pausa ni se interpreta el diálogo.
 
 Verifica planificación, puntuación, cadencia y exportaciones sintéticas con
 FFmpeg, incluyendo vídeo sin audio. No requiere los paquetes opcionales.
+
+
+## Política de procesamiento
+
+AutoShort es un programa sin IA. Utiliza algoritmos tradicionales, FFmpeg y, opcionalmente, OpenCV Haar Cascades y PySceneDetect. No instala ni descarga modelos neuronales. No se ofrece separación automática de voces y música porque esa tarea no se garantiza con los algoritmos tradicionales incluidos.
