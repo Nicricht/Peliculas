@@ -1,0 +1,6 @@
+AutoShort v1.0
+Copyright (c) 2026
+
+Este paquete de ejemplo se entrega para uso, estudio y modificación personal.
+FFmpeg es un programa independiente y conserva su propia licencia (LGPL/GPL
+según la compilación utilizada). Python conserva su propia licencia.

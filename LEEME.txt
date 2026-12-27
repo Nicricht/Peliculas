@@ -1,0 +1,99 @@
+# AutoShort v1.0
+
+Aplicación de escritorio para Windows que divide un vídeo local en varios Shorts MP4.
+
+## Qué hace
+
+- Permite seleccionar un vídeo local.
+- Divide el vídeo en fragmentos consecutivos de 15, 30, 60 o 90 segundos.
+- Puede conservar el formato original o convertir cada fragmento a vertical 9:16.
+- Conserva la primera pista de audio disponible.
+- Permite elegir resolución vertical 720x1280 o 1080x1920.
+- Guarda los fragmentos en una carpeta seleccionada.
+- Muestra progreso y permite cancelar el proceso.
+
+## Qué NO hace esta primera versión
+
+- No selecciona automáticamente los momentos más interesantes.
+- No detecta escenas para decidir dónde cortar.
+- No añade subtítulos, música ni efectos.
+- No publica directamente en redes sociales.
+- En modo vertical utiliza un recorte centrado. En vídeos horizontales puede cortar partes de los lados.
+
+## Requisitos
+
+1. Windows 10 u 11.
+2. Python 3.10 o posterior.
+3. FFmpeg y FFprobe disponibles en PATH.
+
+No requiere instalar paquetes Python adicionales. Tkinter normalmente viene incluido con Python para Windows.
+
+## Instalar Python
+
+Descarga Python desde:
+https://www.python.org/downloads/windows/
+
+Durante la instalación marca **Add python.exe to PATH**. Tkinter debe estar incluido en la instalación estándar.
+
+## Instalar FFmpeg
+
+Una forma sencilla es instalarlo con winget desde PowerShell:
+
+```powershell
+winget install Gyan.FFmpeg
+```
+
+Cierra y vuelve a abrir PowerShell después de instalarlo. Comprueba:
+
+```powershell
+ffmpeg -version
+ffprobe -version
+```
+
+Si winget no está disponible, consulta:
+https://ffmpeg.org/download.html
+y selecciona una compilación de Windows confiable.
+
+AutoShort también busca FFmpeg en `C:\ffmpeg\bin` y `C:\Program Files\FFmpeg\bin`.
+
+## Ejecutar
+
+1. Extrae el ZIP en una carpeta.
+2. Haz doble clic en `Iniciar_AutoShort.bat`.
+
+O desde PowerShell:
+
+```powershell
+py -3 main.py
+```
+
+## Uso
+
+1. Selecciona el vídeo.
+2. Selecciona la duración de cada Short.
+3. Selecciona formato vertical 9:16 o formato original.
+4. Selecciona la resolución si elegiste vertical.
+5. Selecciona la carpeta de salida.
+6. Pulsa **Generar Shorts**.
+
+Los archivos se nombran `nombre_video_short_001.mp4`, `nombre_video_short_002.mp4`, etc.
+
+## Calidad y precisión
+
+Para obtener cortes precisos, AutoShort vuelve a codificar cada fragmento con H.264 y AAC. Esto consume más CPU que copiar el flujo sin recodificar, pero permite aplicar el recorte vertical y obtener cortes más precisos.
+
+El último fragmento puede durar menos que la duración seleccionada.
+
+## Privacidad
+
+El procesamiento se realiza localmente mediante FFmpeg. Los vídeos no se suben a ningún servidor.
+
+## Estructura
+
+```text
+AutoShort/
+├── main.py
+├── Iniciar_AutoShort.bat
+├── LEEME.txt
+└── src/
+```
