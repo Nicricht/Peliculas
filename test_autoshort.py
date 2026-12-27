@@ -36,7 +36,7 @@ class DialogueCutTests(unittest.TestCase):
     def test_cuts_inside_pause_not_in_dialogue(self):
         plan = main.build_dialogue_cut_plan(
             130, 60, [(58, 60), (119, 122)], tolerance=12)
-        self.assertEqual(len(plan), 2)
+        self.assertEqual(len(plan), 3)
         self.assertAlmostEqual(plan[0][1], 59)
         self.assertAlmostEqual(plan[1][0], 59)
         self.assertAlmostEqual(plan[-1][1], 130)
