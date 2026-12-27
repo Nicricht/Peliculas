@@ -159,3 +159,13 @@ La inversión de colores no es necesaria: la resta produce la misma capa
 de diferencias sin generar un negativo intermedio. La comparación antes /
 después incluye esta cadena. La intensidad actual es fija y conservadora;
 si genera halos o amplifica grano, usar Adaptativo o Natural.
+
+
+### Exportación rápida y reanudable
+
+- Calidad **Muy rápido** usa el preset H.264 `ultrafast` con CRF 24. Prioriza velocidad y genera archivos potencialmente más grandes o con más pérdida que Equilibrado.
+- El botón **Pausar exportación** detiene el proceso actual de forma segura. Los Shorts ya terminados y verificados permanecen en la carpeta.
+- Para continuar, vuelve a analizar el mismo vídeo con el mismo plan y configuración, selecciona la misma carpeta de salida y pulsa **Exportar Shorts**. AutoShort compara un manifiesto de sesión (ruta, tamaño y fecha de modificación del origen, plan y configuración) y omite únicamente los archivos existentes que pasan la verificación de duración, resolución y audio.
+- Si cambia el vídeo, el plan o la configuración, no se consideran reanudables los archivos de la sesión anterior.
+- Los archivos temporales `*.partial.mp4` se eliminan cuando se pausa o falla una exportación; nunca se consideran Shorts terminados.
+- El manifiesto se guarda como archivo oculto `.NOMBRE_autoshort_session.json` en la carpeta de salida.
