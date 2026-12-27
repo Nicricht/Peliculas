@@ -107,6 +107,85 @@ def analyze_signals(ffmpeg, video, info, audio=False, threshold=0.30):
     return sorted(set(scenes)), levels
 
 
+
+def detect_audio_pauses(ffmpeg, video, duration, noise_db=-32, min_silence=0.55):
+    """Detect low-energy intervals with FFmpeg silencedetect.
+    This detects acoustic silence, not speech: background music can hide pauses.
+    """
+    if duration <= 0 or min_silence <= 0:
+        raise ValueError("Duración o pausa mínima inválida.")
+    command = [
+        ffmpeg, "-hide_banner", "-nostats", "-i", str(video),
+        "-vn", "-sn", "-dn", "-af",
+        f"silencedetect=noise={noise_db}dB:d={min_silence}",
+        "-f", "null", "-"
+    ]
+    pauses = []
+    start = None
+    with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                          text=True, encoding="utf-8", errors="replace",
+                          creationflags=FLAGS) as process:
+        for line in process.stderr:
+            match = re.search(r"silence_start:\s*([0-9.]+)", line)
+            if match:
+                start = max(0.0, float(match.group(1)))
+            match = re.search(r"silence_end:\s*([0-9.]+)", line)
+            if match and start is not None:
+                end = min(duration, float(match.group(1)))
+                if end > start:
+                    pauses.append((start, end))
+                start = None
+        code = process.wait()
+        if code:
+            raise RuntimeError("FFmpeg no pudo analizar las pausas del audio.")
+    if start is not None and duration > start:
+        pauses.append((start, duration))
+    return pauses
+
+
+def build_dialogue_cut_plan(duration, target_seconds, pauses, tolerance=15,
+                            min_segment=8):
+    """Cut only inside detected pauses; prefer target duration but never force a speech cut.
+    If no safe pause exists, keep the remaining dialogue together.
+    """
+    if not math.isfinite(duration) or duration <= 0 or target_seconds <= 0:
+        raise ValueError("Duración inválida.")
+    if tolerance < 0 or min_segment <= 0:
+        raise ValueError("Tolerancia o duración mínima inválida.")
+    valid = sorted(
+        (max(0.0, float(a)), min(duration, float(b)))
+        for a, b in pauses
+        if math.isfinite(float(a)) and math.isfinite(float(b))
+        and b > a and b-a >= 0.55
+    )
+    bounds = [0.0]
+    cursor = 0.0
+    while duration - cursor > target_seconds:
+        target = cursor + target_seconds
+        candidates = []
+        for a, b in valid:
+            cut = (a+b)/2
+            if cut < cursor + min_segment or cut >= duration - 2:
+                continue
+            if abs(cut-target) <= tolerance:
+                candidates.append((abs(cut-target), cut))
+        if candidates:
+            cut = min(candidates)[1]
+        else:
+            later = [(a+b)/2 for a,b in valid
+                     if (a+b)/2 > target+tolerance
+                     and (a+b)/2 >= cursor+min_segment
+                     and (a+b)/2 < duration-2]
+            if not later:
+                break
+            cut = min(later)
+        if cut <= cursor:
+            break
+        bounds.append(cut)
+        cursor = cut
+    bounds.append(duration)
+    return [(a,b) for a,b in zip(bounds,bounds[1:]) if b-a > 0.05]
+
 def adaptive_scenes(video):
     try:
         from scenedetect import detect, AdaptiveDetector
@@ -475,7 +554,7 @@ class AutoShortApp:
         self.duration = tk.StringVar(value="60")
         self.resolution = tk.StringVar(value="720")
         self.output_format = tk.StringVar(value="vertical")
-        self.cut_mode = tk.StringVar(value="fixed")
+        self.cut_mode = tk.StringVar(value="dialogue")
         self.tolerance = tk.StringVar(value="8")
         self.highlights = tk.StringVar(value="10")
         self.fill_mode = tk.StringVar(value="crop")
@@ -556,7 +635,7 @@ class AutoShortApp:
         def combo(parent,row,label,var,values):
             ttk.Label(parent,text=label).grid(row=row,column=0,sticky="w",pady=3)
             ttk.Combobox(parent,textvariable=var,values=values,state="readonly",width=15).grid(row=row,column=1,sticky="w",padx=8)
-        combo(controls,0,"Modo de corte",self.cut_mode,("fixed","scene","adaptive","highlights"))
+        combo(controls,0,"Modo de corte",self.cut_mode,("dialogue","fixed","scene","adaptive","highlights"))
         combo(controls,1,"Tolerancia (s)",self.tolerance,("3","5","8","12"))
         combo(controls,2,"Máx. destacados",self.highlights,("3","5","10","20","30"))
         combo(controls,3,"Encuadre",self.fill_mode,("crop","fit","smart"))
@@ -654,14 +733,21 @@ class AutoShortApp:
             try:
                 info = probe_media(self.ffprobe,video)
                 scenes,levels = [],{}
-                if mode == "adaptive":
-                    scenes = adaptive_scenes(video)
-                elif mode in ("scene","highlights"):
-                    scenes,levels = analyze_signals(self.ffmpeg,video,info,mode=="highlights")
-                if mode=="highlights":
-                    plan = build_highlights(info["duration"],target,scenes,levels,limit)
+                if mode == "dialogue":
+                    self.events.put(("status","Analizando pausas de audio para proteger los diálogos..."))
+                    pauses = detect_audio_pauses(self.ffmpeg,video,info["duration"])
+                    plan = build_dialogue_cut_plan(info["duration"],target,pauses,tolerance)
+                    if len(plan)==1 and info["duration"]>target+tolerance:
+                        self.events.put(("status","No se detectaron pausas acústicas seguras. Se conservará el diálogo completo en un único segmento."))
                 else:
-                    plan = build_cut_plan(info["duration"],target,mode,scenes,tolerance)
+                    if mode == "adaptive":
+                        scenes = adaptive_scenes(video)
+                    elif mode in ("scene","highlights"):
+                        scenes,levels = analyze_signals(self.ffmpeg,video,info,mode=="highlights")
+                    if mode=="highlights":
+                        plan = build_highlights(info["duration"],target,scenes,levels,limit)
+                    else:
+                        plan = build_cut_plan(info["duration"],target,mode,scenes,tolerance)
                 self.events.put(("plan",key,video,info,scenes,plan))
             except Exception as exc:
                 self.events.put(("error",str(exc)))

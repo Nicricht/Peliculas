@@ -32,6 +32,30 @@ class PlanningTests(unittest.TestCase):
         self.assertTrue(all(b-a>=11 for a,b in zip(times,times[1:])))
 
 
+class DialogueCutTests(unittest.TestCase):
+    def test_cuts_inside_pause_not_in_dialogue(self):
+        plan = main.build_dialogue_cut_plan(
+            130, 60, [(58, 60), (119, 122)], tolerance=12)
+        self.assertEqual(len(plan), 2)
+        self.assertAlmostEqual(plan[0][1], 59)
+        self.assertAlmostEqual(plan[1][0], 59)
+        self.assertAlmostEqual(plan[-1][1], 130)
+
+    def test_no_pause_never_forces_cut_at_target(self):
+        plan = main.build_dialogue_cut_plan(130, 60, [], tolerance=12)
+        self.assertEqual(plan, [(0.0, 130)])
+
+    def test_pause_far_after_target_extends_segment(self):
+        plan = main.build_dialogue_cut_plan(
+            150, 60, [(75, 77), (140, 143)], tolerance=5)
+        self.assertAlmostEqual(plan[0][1], 76)
+
+    def test_short_pauses_are_ignored(self):
+        plan = main.build_dialogue_cut_plan(
+            130, 60, [(59, 59.2)], tolerance=12)
+        self.assertEqual(plan, [(0.0, 130)])
+
+
 class VisualTests(unittest.TestCase):
     def test_adaptive_conservative(self):
         clean, finish = main.visual_filters("Adaptativo")

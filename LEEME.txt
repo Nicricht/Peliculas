@@ -225,3 +225,23 @@ La pantalla principal ahora prioriza el flujo habitual:
 Los valores predeterminados priorizan rapidez: cortes fijos (sin análisis de escenas), H.264 `ultrafast`, 720p vertical, intervalo de efectos de 3 segundos y efectos creativos activados. Las opciones avanzadas conservan el modo de corte por escenas/destacados, encuadre, perfiles de calidad, efectos individuales, restauración y revisión manual.
 
 Los efectos son tratamientos creativos para contenido propio o autorizado; no evitan reclamaciones ni detección de copyright. La exportación con filtros de imagen debe volver a codificar el vídeo, por lo que el tiempo depende de la duración, resolución, CPU y efectos activados.
+
+
+## Cortes que respetan pausas de diálogo
+
+El modo predeterminado ahora es **dialogue**. AutoShort utiliza el filtro
+nativo `silencedetect` de FFmpeg para localizar pausas acústicas de al menos
+0,55 segundos (umbral inicial -32 dB) y coloca los cortes en el centro de
+una pausa próxima a la duración objetivo. La tolerancia inicial es de 15
+segundos. Si no encuentra una pausa segura, extiende el segmento en lugar
+de cortar deliberadamente en medio de una intervención.
+
+**Límite importante:** silencedetect identifica audio de bajo nivel, no
+reconoce palabras ni distingue voz de música. Música de fondo, ruido o
+efectos pueden ocultar pausas reales. En ese caso el programa puede producir
+un segmento más largo. No garantiza límites semánticos perfectos y no
+utiliza IA, modelos neuronales ni separación de voz/música.
+
+Los modos fixed, scene, adaptive y highlights siguen disponibles en las
+opciones avanzadas. Los efectos visuales existentes se conservan. No se
+generan subtítulos.
