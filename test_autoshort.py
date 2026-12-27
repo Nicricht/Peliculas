@@ -71,6 +71,11 @@ class SilenceRemovalTests(unittest.TestCase):
         kept=main.build_keep_intervals(10,[(2,5)],1.0,.25,.10)
         self.assertEqual(kept,[(0.0,2.35),(4.9,10.0)])
 
+    def test_intervals_are_aligned_to_source_frames(self):
+        aligned=main.align_intervals_to_frames([(0,2.33),(3.92,6)],"12/1")
+        self.assertAlmostEqual(aligned[0][1],28/12)
+        self.assertAlmostEqual(aligned[1][0],47/12)
+
     def test_background_audio_threshold_is_configurable(self):
         with patch.object(main.subprocess, "Popen") as popen:
             process=popen.return_value.__enter__.return_value
@@ -177,6 +182,32 @@ class IntegrationTests(unittest.TestCase):
             got = main.probe_media("ffprobe",out)
             self.assertEqual((got["width"],got["height"]),(640,180))
             self.assertAlmostEqual(got["duration"],3,delta=.35)
+
+    def test_silence_detection_trim_and_av_sync(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder=Path(folder)
+            source=folder/"speech-gap.mp4"
+            output=folder/"speech-gap-trimmed.mp4"
+            main.run_capture([
+                "ffmpeg","-v","error","-y",
+                "-f","lavfi","-i","testsrc2=s=320x180:r=12:d=6",
+                "-f","lavfi","-i",
+                "aevalsrc=if(lt(t\\,2)+gte(t\\,4)\\,0.2*sin(2*PI*440*t)\\,0):s=48000:d=6",
+                "-shortest","-c:v","libx264","-c:a","aac",str(source)
+            ])
+            info=main.probe_media("ffprobe",source)
+            pauses=main.detect_audio_pauses("ffmpeg",source,info["duration"],noise_db=-32,min_silence=1.0)
+            self.assertTrue(any(a>1.8 and b<4.2 for a,b in pauses),pauses)
+            keep=main.build_keep_intervals(info["duration"],pauses,1.0,.25,.08)
+            keep=main.align_intervals_to_frames(keep,info["fps"])
+            self.assertLess(main.kept_duration(keep),info["duration"]-1.0)
+            settings=main.Settings("original","720",False,False,False,5,"crop",
+                                   silence_min=1.0,silence_keep=.25,silence_margin=.08)
+            clip_pauses=[(max(0,a),min(info["duration"],b)) for a,b in pauses]
+            command=main.render_command("ffmpeg",source,info,0,6,settings,[],output,
+                                        audio_pauses=clip_pauses)
+            main.run_capture(command)
+            main.verify_output("ffprobe",output,info,settings,main.kept_duration(keep))
 
     def test_silent_video(self):
         with tempfile.TemporaryDirectory() as folder:
