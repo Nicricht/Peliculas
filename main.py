@@ -341,14 +341,17 @@ def dimensions(info, output_format, resolution):
 
 def effect_times(start, end, interval, scenes):
     """Aim at scene boundaries near a cadence; keep space between effects."""
-    local = [t-start for t in scenes if start+0.5 < t < end-0.5]
+    local = sorted(t-start for t in scenes if start+0.5 < t < end-0.5)
     times = []
+    # Prefer real scene changes; they are better visual moments than arbitrary timestamps.
+    for candidate in local:
+        if not times or candidate-times[-1] >= interval*0.65:
+            times.append(candidate)
+    if times:
+        return times
     target = float(interval)
     while target < end-start-0.5:
-        nearby = [t for t in local if abs(t-target) <= min(1.0, interval/3)]
-        chosen = min(nearby,key=lambda t:abs(t-target)) if nearby else target
-        if not times or chosen-times[-1] >= interval*0.65:
-            times.append(chosen)
+        times.append(target)
         target += interval
     return times
 
@@ -587,6 +590,13 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                      "[original]{}[left];[edited]{}[right];".format(before,vf) +
                      "[left][right]hstack=inputs=2[out]")
         command += ["-filter_complex_threads","2","-filter_complex",graph,"-map","[out]"]
+    elif layered:
+        graph=("[0:{}]split=2[base][detail];".format(info.get("video_index")) +
+               "[detail]gblur=sigma=1.15:steps=2[soft];" +
+               "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered];" +
+               "[layered]{}[out]".format(vf))
+        command += ["-filter_complex_threads","2","-filter_complex",graph,
+                    "-map","[out]"]
     else:
         command += ["-map","0:{}".format(info.get("video_index")),"-filter_threads","2","-vf",vf]
     if not trim_silence:
