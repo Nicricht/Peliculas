@@ -16,7 +16,9 @@ Aplicación de escritorio para Windows que divide un vídeo local en varios Shor
 - Permite configurar la frecuencia de los efectos (10, 15, 20 o 30 segundos).
 - Permite elegir resolución vertical 720x1280 o 1080x1920.
 - Guarda los fragmentos en una carpeta seleccionada.
+- Muestra cuántos Shorts se planificaron, cuántos se han creado y el porcentaje de avance.
 - Muestra progreso y permite cancelar el proceso.
+- Aplica un acabado visual moderado con ajuste de contraste, saturación y nitidez.
 
 ## Qué NO hace esta primera versión
 
@@ -25,6 +27,7 @@ Aplicación de escritorio para Windows que divide un vídeo local en varios Shor
 - No añade subtítulos ni música adicional.
 - No elimina automáticamente la música que ya venga mezclada con las voces. Para separar voces y música se necesita un modelo de separación de fuentes; se evaluará como función opcional en otra versión.
 - Los efectos zoom y glitch son visuales y se aplican según la configuración; no detectan momentos narrativamente importantes.
+- El acabado de contraste, saturación y nitidez es moderado y puede variar según el material original; conviene revisar el resultado.
 - El modo de escena usa el filtro `scene` de FFmpeg. Detecta cambios visuales, no comprende la historia ni garantiza que el corte sea el mejor.
 - La revisión permite modificar los límites entre fragmentos, pero todavía no ofrece una vista previa integrada del vídeo.
 - No publica directamente en redes sociales.
