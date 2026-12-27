@@ -218,13 +218,13 @@ def dimensions(info, output_format, resolution):
 
 def effect_times(start, end, interval, scenes):
     """Aim at scene boundaries near a cadence; keep space between effects."""
-    local = [t-start for t in scenes if start+1 < t < end-1.5]
+    local = [t-start for t in scenes if start+0.5 < t < end-0.5]
     times = []
-    target = min(5, interval/2)
-    while target+1.5 < end-start:
-        nearby = [t for t in local if abs(t-target)<=2]
+    target = float(interval)
+    while target < end-start-0.5:
+        nearby = [t for t in local if abs(t-target) <= min(1.0, interval/3)]
         chosen = min(nearby,key=lambda t:abs(t-target)) if nearby else target
-        if not times or chosen-times[-1] >= max(3,interval-4):
+        if not times or chosen-times[-1] >= interval*0.65:
             times.append(chosen)
         target += interval
     return times
@@ -354,8 +354,8 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
     if mirror:
         filters.append("hflip")
     times = effect_times(start,end,interval,scenes)
-    ztimes = times[::2] if glitch else times
-    gtimes = times[1::2] if zoom else times
+    ztimes = times if zoom else []
+    gtimes = times if glitch else []
     if zoom and ztimes:
         bumps = "+".join(f"if(between(in_time,{t:.4f},{t+1.2:.4f}),sin(PI*(in_time-{t:.4f})/1.2),0)" for t in ztimes)
         filters.append(f"fps={info['fps']}")
@@ -464,7 +464,7 @@ class AutoShortApp:
         self.mirror = tk.BooleanVar(value=False)
         self.zoom = tk.BooleanVar(value=True)
         self.glitch = tk.BooleanVar(value=False)
-        self.interval = tk.StringVar(value="15")
+        self.interval = tk.StringVar(value="3")
         self.quality = tk.StringVar(value="Equilibrado")
         self.denoise = tk.BooleanVar(value=False)
         self.deband = tk.BooleanVar(value=False)
@@ -529,7 +529,7 @@ class AutoShortApp:
         combo(4,"Formato",self.output_format,("vertical","original"))
         combo(5,"Ancho vertical (px)",self.resolution,("720","1080"))
         combo(6,"Encuadre",self.fill_mode,("crop","fit","smart"))
-        combo(7,"Efecto cada (s)",self.interval,("10","15","20","30"))
+        combo(7,"Efecto cada (s)",self.interval,("3","5","10","15","20","30"))
         combo(8,"Calidad",self.quality,tuple(QUALITY_PROFILES))
         for row,label,var in ((9,"Espejo horizontal",self.mirror),(10,"Zoom suave",self.zoom),
                               (11,"Glitch breve",self.glitch),(12,"Reducir ruido",self.denoise),
