@@ -185,3 +185,16 @@ si genera halos o amplifica grano, usar Adaptativo o Natural.
 - Los efectos habilitados (zoom suave y glitch breve) pueden activarse en cada punto de la frecuencia seleccionada.
 - Desactivar un efecto mantiene la imagen sin ese tratamiento; el intervalo por sí solo no agrega efectos si todas las opciones de efecto están desactivadas.
 - Los efectos son creativos y estéticos. No eliminan derechos de autor ni garantizan evitar reclamaciones o detección de contenido.
+
+
+### Efectos visuales adicionales (cada 3 segundos)
+
+En la ventana principal se pueden activar independientemente:
+- **Zoom suave**: acercamiento breve y animado.
+- **Glitch cromático**: separación RGB breve y visible.
+- **Flash de luz**: pulso breve de exposición.
+- **Cambio de tono**: variación temporal de color.
+- **Viñeta dinámica**: oscurecimiento periférico temporal.
+- **Enfoque pulsado**: realce temporal de bordes.
+
+La frecuencia se controla con «Efecto cada (s)». Los efectos se aplican solo si su casilla está activada. Se recomienda activar dos o tres a la vez para evitar saturación visual y más tiempo de codificación. Son efectos creativos y no evitan reclamaciones de copyright.
