@@ -307,8 +307,10 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                 "-filter_threads","2","-vf",vf,"-c:v","libx264",
                 "-preset",QUALITY_PROFILES[settings.quality][0],
                 "-crf",str(QUALITY_PROFILES[settings.quality][1]),
-                "-pix_fmt","yuv420p","-c:a","aac","-b:a","192k",
-                "-movflags","+faststart","-progress","pipe:1",str(destination)]
+                "-pix_fmt","yuv420p","-c:a","aac","-b:a","192k"]
+    if info["audio"] and settings.normalize_audio:
+        command += ["-af","loudnorm=I=-16:TP=-1.5:LRA=11"]
+    command += ["-movflags","+faststart","-progress","pipe:1",str(destination)]
     return command
 
 
