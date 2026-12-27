@@ -32,6 +32,25 @@ class PlanningTests(unittest.TestCase):
         self.assertTrue(all(b-a>=11 for a,b in zip(times,times[1:])))
 
 
+class VisualTests(unittest.TestCase):
+    def test_adaptive_conservative(self):
+        clean, finish = main.visual_filters("Adaptativo")
+        self.assertEqual(clean, [])
+        self.assertTrue(finish[-1].startswith("cas="))
+        restore, finish = main.visual_filters("Adaptativo", metrics={
+            "block": 18, "blur": 7, "signalstats.YLOW": 65,
+            "signalstats.YHIGH": 140})
+        self.assertTrue(restore[0].startswith("deblock="))
+        self.assertTrue(finish[0].startswith("eq="))
+        self.assertIn("strength=0.100", finish[-1])
+
+    def test_restoration_and_off(self):
+        restore, finish = main.visual_filters("Restauración")
+        self.assertEqual([f.split("=")[0] for f in restore],
+                         ["deblock", "hqdn3d", "deband"])
+        self.assertEqual(main.visual_filters("Sin mejora", denoise=True, deband=True), ([], []))
+        self.assertEqual(main.visual_filters("Adaptativo", hdr=True), ([], []))
+
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"FFmpeg absent")
 class IntegrationTests(unittest.TestCase):
     def test_scene_audio_and_render(self):
@@ -50,11 +69,43 @@ class IntegrationTests(unittest.TestCase):
             for fmt,mode,zoom,glitch in (("vertical","crop",True,True),("vertical","fit",False,True),
                                          ("original","crop",True,False),("vertical","smart",False,False)):
                 with self.subTest(fmt=fmt,mode=mode):
-                    settings=main.Settings(fmt,"720",True,zoom,glitch,5,mode,False)
+                    settings=main.Settings(fmt,"720",True,zoom,glitch,5,mode)
                     output=folder/f"{fmt}-{mode}.mp4"
                     anchors=[(0,.2),(6,.8)] if mode=="smart" else None
                     main.run_capture(main.render_command("ffmpeg",source,info,0,12,settings,scenes,output,anchors))
                     main.verify_output("ffprobe",output,info,settings,12)
+            settings = main.Settings("vertical","720",False,True,True,5,"crop",
+                                     visual="Cinematográfico",normalize_audio=True)
+            comparison = folder/"compare-effects.mp4"
+            main.run_capture(main.render_command("ffmpeg",source,info,0,8,settings,scenes,comparison,compare=True))
+            got = main.probe_media("ffprobe",comparison)
+            self.assertEqual((got["width"],got["height"]),(1440,1280))
+            self.assertTrue(got["audio"])
+            self.assertAlmostEqual(got["duration"],8,delta=.35)
+
+    def test_visual_profiles_and_comparison(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)/"input.mp4"
+            main.run_capture(["ffmpeg","-v","error","-y","-f","lavfi","-i",
+                              "testsrc2=s=320x180:r=12:d=3","-c:v","libx264",str(source)])
+            info = main.probe_media("ffprobe",source)
+            metrics = main.analyze_visual("ffmpeg",source,info,0,3)
+            self.assertIn("block", metrics)
+            self.assertIn("blur", metrics)
+            self.assertIn("signalstats.YLOW", metrics)
+            for profile in main.VISUAL_PROFILES:
+                with self.subTest(profile=profile):
+                    settings = main.Settings("original","720",False,False,False,15,
+                                             "crop",visual=profile, intensity="Alta")
+                    out = Path(folder)/"profile.mp4"
+                    main.run_capture(main.render_command("ffmpeg",source,info,0,3,settings,[],out,metrics=metrics))
+                    main.verify_output("ffprobe",out,info,settings,3)
+            settings = main.Settings("original","720",True,True,True,5,"crop",visual="Cinematográfico")
+            out = Path(folder)/"compare.mp4"
+            main.run_capture(main.render_command("ffmpeg",source,info,0,3,settings,[],out,compare=True))
+            got = main.probe_media("ffprobe",out)
+            self.assertEqual((got["width"],got["height"]),(640,180))
+            self.assertAlmostEqual(got["duration"],3,delta=.35)
 
     def test_silent_video(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -64,7 +115,7 @@ class IntegrationTests(unittest.TestCase):
             info=main.probe_media("ffprobe",source)
             self.assertFalse(info["audio"])
             self.assertEqual(main.analyze_signals("ffmpeg",source,info,True)[1],{})
-            settings=main.Settings("vertical","720",False,False,False,15,"crop",False)
+            settings=main.Settings("vertical","720",False,False,False,15,"crop")
             main.run_capture(main.render_command("ffmpeg",source,info,0,2,settings,[],output))
             main.verify_output("ffprobe",output,info,settings,2)
             self.assertFalse(main.probe_media("ffprobe",output)["audio"])
