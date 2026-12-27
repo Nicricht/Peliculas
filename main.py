@@ -65,6 +65,7 @@ def probe_media(ffprobe, video):
         rate = "30"
     return {"duration": duration, "width": width, "height": height,
             "fps": rate, "video_index": v["index"],
+            "color_transfer": v.get("color_transfer"),
             "audio": any(s["codec_type"] == "audio" for s in streams)}
 
 
@@ -229,11 +230,111 @@ def effect_times(start, end, interval, scenes):
     return times
 
 
+VISUAL_PROFILES = ("Adaptativo", "Natural", "Cinematográfico", "Dinámico",
+                   "Restauración", "Sin mejora")
+VISUAL_INTENSITIES = {"Suave": 0.65, "Moderada": 1.0, "Alta": 1.35}
+
+
+def analyze_visual(ffmpeg, video, info, start, end, cancelled=None):
+    """Three native-size frames per segment, no models or full scan.
+    Metrics are heuristic; do not infer noise, banding or intentional blur.
+    """
+    if info.get("color_transfer") in ("smpte2084", "arib-std-b67"):
+        return {}
+    samples = []
+    for fraction in (.2, .5, .8):
+        if cancelled and cancelled():
+            raise InterruptedError
+        timestamp = start + (end-start)*fraction
+        command = [ffmpeg, "-v", "error", "-ss", f"{timestamp:.6f}",
+                   "-i", str(video), "-map", f"0:{info['video_index']}",
+                   "-filter_threads", "2", "-vf",
+                   "format=yuv420p,blockdetect,blurdetect,signalstats,metadata=print:file=-",
+                   "-frames:v", "1", "-an", "-sn", "-f", "null", "-"]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace",
+                                    creationflags=FLAGS, timeout=20)
+        except subprocess.TimeoutExpired:
+            continue
+        if result.returncode:
+            continue
+        values = {}
+        for line in result.stdout.splitlines():
+            key, sep, value = line.partition("=")
+            if sep and key.startswith("lavfi."):
+                try:
+                    number = float(value)
+                    if math.isfinite(number):
+                        values[key.removeprefix("lavfi.")] = number
+                except ValueError:
+                    pass
+        if values:
+            samples.append(values)
+    return {key: statistics.median([sample[key] for sample in samples if key in sample])
+            for key in {k for sample in samples for k in sample}
+            if sum(key in sample for sample in samples) >= 2}
+
+
+def visual_filters(profile, intensity="Moderada", metrics=None, denoise=False,
+                   deband=False, hdr=False):
+    """Return restoration filters (source resolution) and finishing filters.
+    No forced restoration for already clean footage. Thresholds are provisional.
+    """
+    if profile not in VISUAL_PROFILES:
+        raise ValueError("Perfil visual desconocido.")
+    if profile == "Sin mejora" or hdr:
+        return [], []
+    factor = VISUAL_INTENSITIES[intensity]
+    metrics = metrics or {}
+    restore, finish = [], []
+    block = profile == "Restauración" or (
+        profile == "Adaptativo" and metrics.get("block", 0) >= 15)
+    if block:
+        restore.append("deblock=filter=weak:block=8")
+    if denoise or profile == "Restauración":
+        # Prefer chroma cleaning to preserve skin texture and film grain.
+        restore.append(f"hqdn3d={.7*factor:.3f}:{1.5*factor:.3f}:{1.0*factor:.3f}:{2.0*factor:.3f}")
+    if deband or profile == "Restauración":
+        threshold = .009*factor
+        restore.append(f"deband=1thr={threshold:.5f}:2thr={threshold:.5f}:3thr={threshold:.5f}:range=12")
+    contrast, saturation, sharpness = {
+        "Adaptativo": (1.0, 1.0, .16),
+        "Natural": (1.015, 1.015, .18),
+        "Cinematográfico": (1.045, 1.035, .20),
+        "Dinámico": (1.055, 1.09, .24),
+        "Restauración": (1.015, 1.01, .18),
+    }[profile]
+    if profile == "Adaptativo":
+        low = metrics.get("signalstats.YLOW")
+        high = metrics.get("signalstats.YHIGH")
+        # Gentle contrast only for compressed tonal range without near-black/white clipping.
+        if low is not None and high is not None and 32 <= low < high <= 208 and high-low < 100:
+            contrast = 1.04
+        # Strong soft focus may be deliberate; avoid aggressive sharpening.
+        if metrics.get("blur", 0) > 6:
+            sharpness = .10
+        if block:
+            sharpness = min(sharpness, .12)
+    if contrast != 1 or saturation != 1:
+        finish.append(f"eq=contrast={1+(contrast-1)*factor:.4f}:saturation={1+(saturation-1)*factor:.4f}")
+    if profile == "Cinematográfico":
+        # Restrained tonal curve: preserve black and white endpoints.
+        finish.append(f"curves=all='0/0 0.25/{.25-.012*factor:.4f} 0.75/{.75+.012*factor:.4f} 1/1'")
+    finish.append("format=yuv420p")
+    finish.append(f"cas=strength={sharpness*factor:.3f}:planes=1")
+    return restore, finish
+
+
 def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
                       interval, fill_mode, start, end, scenes, anchors=None,
-                      denoise=False, deband=False, color=True):
+                      denoise=False, deband=False, color=True, visual="Adaptativo",
+                      intensity="Moderada", metrics=None):
     w,h = dimensions(info, output_format, resolution)
-    filters = ["setpts=PTS-STARTPTS"]
+    restore, finish = visual_filters(visual if color else "Sin mejora", intensity,
+                                     metrics, denoise, deband,
+                                     info.get("color_transfer") in ("smpte2084", "arib-std-b67"))
+    filters = ["setpts=PTS-STARTPTS"] + restore
     if output_format == "vertical":
         if fill_mode == "fit":
             filters += [f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos",
@@ -261,14 +362,7 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
     if glitch and gtimes:
         enable = "+".join(f"between(t,{t:.4f},{t+.10:.4f})" for t in gtimes)
         filters.append(f"rgbashift=rh=3:bh=-3:enable='{enable}'")
-    if color:
-        filters.append("eq=contrast=1.025:saturation=1.035")
-    if denoise:
-        filters.append("hqdn3d=1.5:1.5:6:6")
-    if deband:
-        filters.append("deband=1thr=0.02:2thr=0.02:3thr=0.02:4thr=0.02")
-    # Nitidez suave: evita halos y respeta el detalle original.
-    filters.append("unsharp=5:5:0.30:3:3:0")
+    filters.extend(finish)
     return ",".join(filters)
 
 
@@ -281,10 +375,12 @@ class Settings:
     glitch: bool
     interval: int
     fill_mode: str
-    quality: str
-    denoise: bool
-    deband: bool
-    normalize_audio: bool
+    quality: str = "Equilibrado"
+    denoise: bool = False
+    deband: bool = False
+    normalize_audio: bool = False
+    visual: str = "Adaptativo"
+    intensity: str = "Moderada"
 
 
 QUALITY_PROFILES = {
@@ -296,20 +392,30 @@ QUALITY_PROFILES = {
 
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
-                   anchors=None):
+                   anchors=None, metrics=None, compare=False):
     vf = make_video_filter(info, settings.output_format, settings.resolution, settings.mirror,
                            settings.zoom, settings.glitch, settings.interval, settings.fill_mode,
                            start, end, scenes, anchors,
-                           settings.denoise, settings.deband, True)
+                           settings.denoise, settings.deband, True, settings.visual, settings.intensity, metrics)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-i",str(video)]
-    command += ["-t",f"{end-start:.6f}","-map",f"0:{info['video_index']}",
-                "-map","0:a:0?","-sn","-dn",
-                "-filter_threads","2","-vf",vf,"-c:v","libx264",
+    command += ["-t",f"{end-start:.6f}"]
+    if compare:
+        before = make_video_filter(info, settings.output_format, settings.resolution,
+                                   settings.mirror, settings.zoom, settings.glitch,
+                                   settings.interval, settings.fill_mode, start, end,
+                                   scenes, anchors, color=False)
+        graph = (f"[0:{info['video_index']}]split=2[original][edited];"
+                 f"[original]{before}[left];[edited]{vf}[right];"
+                 "[left][right]hstack=inputs=2[out]")
+        command += ["-filter_complex_threads","2","-filter_complex",graph,"-map","[out]"]
+    else:
+        command += ["-map",f"0:{info['video_index']}","-filter_threads","2","-vf",vf]
+    command += ["-map","0:a:0?","-sn","-dn","-c:v","libx264",
                 "-preset",QUALITY_PROFILES[settings.quality][0],
                 "-crf",str(QUALITY_PROFILES[settings.quality][1]),
                 "-pix_fmt","yuv420p","-c:a","aac","-b:a","192k"]
     if info["audio"] and settings.normalize_audio:
-        command += ["-af","loudnorm=I=-16:TP=-1.5:LRA=11"]
+        command += ["-af","loudnorm=I=-16:TP=-1.5:LRA=11","-ar","48000"]
     command += ["-movflags","+faststart","-progress","pipe:1",str(destination)]
     return command
 
@@ -347,6 +453,9 @@ class AutoShortApp:
         self.denoise = tk.BooleanVar(value=False)
         self.deband = tk.BooleanVar(value=False)
         self.normalize_audio = tk.BooleanVar(value=False)
+        self.visual = tk.StringVar(value="Adaptativo")
+        self.intensity = tk.StringVar(value="Moderada")
+        self.compare = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value="Selecciona un vídeo.")
         self.detail = tk.StringVar()
         self.count = tk.StringVar(value="Total: —    Creados: 0    Pendientes: —")
@@ -429,6 +538,18 @@ class AutoShortApp:
             button.pack(side="left",padx=(0,4))
             self.review_buttons.append(button)
 
+        visual_box = ttk.LabelFrame(right,text="Mejora visual (sin IA)",padding=6)
+        visual_box.pack(fill="x",pady=(8,0))
+        ttk.Label(visual_box,text="Perfil").grid(row=0,column=0,sticky="w")
+        ttk.Combobox(visual_box,textvariable=self.visual,values=VISUAL_PROFILES,
+                     state="readonly",width=17).grid(row=0,column=1,sticky="ew",padx=4)
+        ttk.Label(visual_box,text="Intensidad").grid(row=1,column=0,sticky="w")
+        ttk.Combobox(visual_box,textvariable=self.intensity,values=tuple(VISUAL_INTENSITIES),
+                     state="readonly",width=17).grid(row=1,column=1,sticky="ew",padx=4)
+        ttk.Checkbutton(visual_box,text="Vista previa: antes | después",
+                        variable=self.compare).grid(row=2,column=0,columnspan=2,sticky="w")
+        visual_box.columnconfigure(1,weight=1)
+
         row = ttk.Frame(outer)
         row.pack(fill="x",pady=(0,6))
         self.plan_button = ttk.Button(row,text="Analizar vídeo",command=self.create_plan)
@@ -471,7 +592,8 @@ class AutoShortApp:
     def settings(self):
         return Settings(self.output_format.get(),self.resolution.get(),self.mirror.get(),self.zoom.get(),
                         self.glitch.get(),int(self.interval.get()),self.fill_mode.get(),self.quality.get(),
-                        self.denoise.get(),self.deband.get(),self.normalize_audio.get())
+                        self.denoise.get(),self.deband.get(),self.normalize_audio.get(),
+                        self.visual.get(),self.intensity.get())
 
     def update_controls(self,busy,exporting=False):
         self.busy = busy
@@ -561,7 +683,8 @@ class AutoShortApp:
         settings = self.settings()
         video,info,scenes = self.plan_video,self.info,list(self.scenes)
         self.update_controls(True)
-        self.status.set("Preparando vista previa de 8 segundos (audio original).")
+        compare = self.compare.get()
+        self.status.set("Preparando vista previa de hasta 8 segundos.")
         def work():
             try:
                 end = min(b,a+8)
@@ -569,9 +692,10 @@ class AutoShortApp:
                 preview_dir.mkdir(exist_ok=True)
                 dest = preview_dir/f"preview_{os.getpid()}_{i+1}.mp4"
                 anchors = smart_anchors(video,a,end,scenes) if settings.fill_mode=="smart" and settings.output_format=="vertical" else None
-                cmd = render_command(self.ffmpeg,video,info,a,end,settings,scenes,dest,anchors)
+                metrics = analyze_visual(self.ffmpeg,video,info,a,b) if settings.visual=="Adaptativo" else None
+                cmd = render_command(self.ffmpeg,video,info,a,end,settings,scenes,dest,anchors,metrics,compare)
                 run_capture(cmd)
-                self.events.put(("preview",str(dest)))
+                self.events.put(("preview",str(dest),compare))
             except Exception as exc:
                 self.events.put(("error",str(exc)))
         threading.Thread(target=work,daemon=True).start()
@@ -640,7 +764,11 @@ class AutoShortApp:
                 with tempfile.TemporaryDirectory(prefix=".autoshort-",dir=output) as folder:
                     folder=Path(folder)
                     temp=folder/"render.mp4"
-                    cmd=render_command(self.ffmpeg,video,info,a,b,settings,scenes,temp,anchors)
+                    metrics = None
+                    if settings.visual == "Adaptativo":
+                        self.events.put(("status",f"Analizando calidad visual: Short {index+1} de {total}"))
+                        metrics = analyze_visual(self.ffmpeg,video,info,a,b,self.cancel_requested.is_set)
+                    cmd=render_command(self.ffmpeg,video,info,a,b,settings,scenes,temp,anchors,metrics)
                     self.events.put(("status",f"Exportando Short {index+1} de {total}"))
                     self.execute_export(cmd,lambda t:self.events.put(("rendering",100*(index+max(0,min(t/(b-a),.99)))/total)))
                     verify_output(self.ffprobe,temp,info,settings,b-a)
@@ -685,7 +813,7 @@ class AutoShortApp:
                     self.update_controls(False)
                 elif kind=="preview":
                     self.update_controls(False)
-                    self.status.set("Vista previa lista.")
+                    self.status.set("Vista previa lista: antes a la izquierda, después a la derecha." if event[2] else "Vista previa lista.")
                     try:
                         os.startfile(event[1])
                     except (AttributeError,OSError):
