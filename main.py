@@ -777,6 +777,13 @@ class AutoShortApp:
                 "plan": [[round(a, 6), round(b, 6)] for a, b in plan],
                 "settings": settings.__dict__,
             }
+            resume_allowed = False
+            if manifest.exists():
+                try:
+                    previous = json.loads(manifest.read_text(encoding="utf-8"))
+                    resume_allowed = previous == session
+                except (OSError, ValueError):
+                    resume_allowed = False
             manifest.write_text(json.dumps(session, ensure_ascii=False, indent=2), encoding="utf-8")
             if settings.fill_mode=="smart" and settings.output_format=="vertical" and not scenes:
                 self.events.put(("status","Detectando escenas para el encuadre inteligente..."))
@@ -787,7 +794,7 @@ class AutoShortApp:
                 if self.cancel_requested.is_set():
                     raise InterruptedError
                 destination = output/f"{safe_stem(video)}_short_{index+1:03d}.mp4"
-                if destination.is_file():
+                if resume_allowed and destination.is_file():
                     try:
                         verify_output(self.ffprobe,destination,info,settings,b-a)
                         completed += 1
