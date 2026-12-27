@@ -269,3 +269,12 @@ Opciones disponibles en **Mostrar opciones avanzadas**:
 **Limitación importante:** `silencedetect` mide energía acústica, no reconoce diálogo. No detecta ausencia de voz cuando hay música o ruido continuo, y puede confundir una pausa muy baja con silencio. Por seguridad, no se debe usar como detector de voz en material con música de fondo. Para ese caso se necesitaría añadir VAD (por ejemplo, WebRTC VAD) y una estrategia distinta para no eliminar música ni sonidos importantes.
 
 La detección se ejecuta localmente y no requiere GPU, modelos de IA, APIs ni servicios de pago. La exportación vuelve a codificar los segmentos para unirlos con sincronización audiovisual; por ello el tiempo depende de la duración, resolución, CPU y filtros activados.
+
+
+### Comparación de detectores investigados
+
+- **FFmpeg silencedetect (implementado):** ya forma parte de la dependencia FFmpeg que usa AutoShort. No agrega paquetes Python, GPU ni modelos. Detecta nivel acústico bajo, no voz.
+- **Auto-Editor (alternativa externa):** ofrece edición por nivel de audio y márgenes de entrada/salida, pero agrega otra herramienta y dependencias al flujo. No se incorpora para evitar duplicar FFmpeg y aumentar instalación/mantenimiento.
+- **WebRTC VAD / py-webrtcvad (posible siguiente etapa):** clasifica ventanas de audio como voz/no voz y puede detectar pausas de diálogo aunque exista música de fondo. Requiere convertir audio a PCM mono de 16 bits y procesar frames de 10, 20 o 30 ms; es CPU y no requiere GPU. La música y ciertos ruidos pueden provocar falsos positivos, por lo que debería ser un detector opcional con revisión, no un reemplazo ciego.
+
+Decisión: mantener FFmpeg como ruta predeterminada y ligera. No declarar que se detecta ausencia de diálogo cuando hay música de fondo; para eso se requiere VAD y pruebas con material real.
