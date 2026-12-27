@@ -230,7 +230,7 @@ def effect_times(start, end, interval, scenes):
     return times
 
 
-VISUAL_PROFILES = ("Adaptativo", "Natural", "Cinematográfico", "Dinámico",
+VISUAL_PROFILES = ("Adaptativo", "Natural", "Profesional", "Cinematográfico", "Dinámico",
                    "Restauración", "Sin mejora")
 VISUAL_INTENSITIES = {"Suave": 0.65, "Moderada": 1.0, "Alta": 1.35}
 
@@ -301,6 +301,7 @@ def visual_filters(profile, intensity="Moderada", metrics=None, denoise=False,
     contrast, saturation, sharpness = {
         "Adaptativo": (1.0, 1.0, .16),
         "Natural": (1.015, 1.015, .18),
+        "Profesional": (1.025, 1.02, .20),
         "Cinematográfico": (1.045, 1.035, .20),
         "Dinámico": (1.055, 1.09, .24),
         "Restauración": (1.015, 1.01, .18),
@@ -399,14 +400,28 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                            settings.denoise, settings.deband, True, settings.visual, settings.intensity, metrics)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-i",str(video)]
     command += ["-t",f"{end-start:.6f}"]
+    layered = settings.visual == "Profesional"
     if compare:
         before = make_video_filter(info, settings.output_format, settings.resolution,
                                    settings.mirror, settings.zoom, settings.glitch,
                                    settings.interval, settings.fill_mode, start, end,
                                    scenes, anchors, color=False)
-        graph = (f"[0:{info['video_index']}]split=2[original][edited];"
-                 f"[original]{before}[left];[edited]{vf}[right];"
-                 "[left][right]hstack=inputs=2[out]")
+        if layered:
+            graph = (f"[0:{info['video_index']}]split=3[original][base][detail];"
+                     "[detail]gblur=sigma=1.15:steps=2[soft];"
+                     "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered];"
+                     f"[original]{before}[left];[layered]{vf}[right];"
+                     "[left][right]hstack=inputs=2[out]")
+        else:
+            graph = (f"[0:{info['video_index']}]split=2[original][edited];"
+                     f"[original]{before}[left];[edited]{vf}[right];"
+                     "[left][right]hstack=inputs=2[out]")
+        command += ["-filter_complex_threads","2","-filter_complex",graph,"-map","[out]"]
+    elif layered:
+        graph = (f"[0:{info['video_index']}]split=2[base][detail];"
+                 "[detail]gblur=sigma=1.15:steps=2[soft];"
+                 "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered];"
+                 f"[layered]{vf}[out]")
         command += ["-filter_complex_threads","2","-filter_complex",graph,"-map","[out]"]
     else:
         command += ["-map",f"0:{info['video_index']}","-filter_threads","2","-vf",vf]
@@ -453,7 +468,7 @@ class AutoShortApp:
         self.denoise = tk.BooleanVar(value=False)
         self.deband = tk.BooleanVar(value=False)
         self.normalize_audio = tk.BooleanVar(value=False)
-        self.visual = tk.StringVar(value="Adaptativo")
+        self.visual = tk.StringVar(value="Profesional")
         self.intensity = tk.StringVar(value="Moderada")
         self.compare = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value="Selecciona un vídeo.")
