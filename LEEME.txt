@@ -198,3 +198,17 @@ En la ventana principal se pueden activar independientemente:
 - **Enfoque pulsado**: realce temporal de bordes.
 
 La frecuencia se controla con «Efecto cada (s)». Los efectos se aplican solo si su casilla está activada. Se recomienda activar dos o tres a la vez para evitar saturación visual y más tiempo de codificación. Son efectos creativos y no evitan reclamaciones de copyright.
+
+
+### Configuración predeterminada: exportación rápida con efectos visibles
+
+AutoShort inicia ahora con esta configuración para reducir el tiempo de exportación y mantener variedad visual:
+- Calidad: **Muy rápido** (H.264 ultrafast, CRF 24).
+- Resolución: 720p vertical.
+- Perfil de mejora: **Natural** (evita el procesamiento por capas más costoso del perfil Profesional).
+- Frecuencia: cada **3 segundos**.
+- Activados: zoom suave, glitch cromático, flash de luz, viñeta dinámica y enfoque pulsado.
+- Desactivados: cambio de tono, espejo horizontal, reducción de ruido y deband.
+- Audio: sin normalización adicional.
+
+La codificación ultrafast reduce el tiempo de CPU, pero puede producir archivos mayores y una compresión menos eficiente. La velocidad real depende del vídeo, filtros, CPU y resolución. Los efectos temporales añaden procesamiento; se recomienda mantener desactivados los filtros de restauración que no se necesiten.
