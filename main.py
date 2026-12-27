@@ -74,13 +74,10 @@ def make_video_filter(output_format, resolution, mirror, zoom, glitch, interval)
         )
 
     if glitch:
-        # Destello de aberración cromática muy breve en cada intervalo.
-        parts = []
-        for start in range(5, 3600, interval):
-            parts.append(f"between(t,{start},{start + 0.16})")
-        if parts:
-            enable = "+".join(parts)
-            filters.append(f"rgbashift=rh=5:rv=0:bh=-5:bv=0:enable='{enable}'")
+        # Expresión periódica compacta: evita construir cientos de intervalos.
+        # El primer destello ocurre a los 5 s y se repite según el intervalo elegido.
+        enable = f"gte(t,5)*lt(mod(t-5,{interval}),0.16)"
+        filters.append(f"rgbashift=rh=5:rv=0:bh=-5:bv=0:enable='{enable}'")
 
     return ",".join(filters) if filters else None
 
