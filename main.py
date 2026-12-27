@@ -573,6 +573,20 @@ class AutoShortApp:
         left.bind("<Button-4>",scroll_left)
         left.bind("<Button-5>",scroll_left)
 
+        # Enlaza la rueda también cuando el puntero está sobre un selector o checkbox.
+        def enable_left_wheel(_event=None):
+            left_canvas.bind_all("<MouseWheel>",scroll_left)
+            left_canvas.bind_all("<Button-4>",scroll_left)
+            left_canvas.bind_all("<Button-5>",scroll_left)
+
+        def disable_left_wheel(_event=None):
+            left_canvas.unbind_all("<MouseWheel>")
+            left_canvas.unbind_all("<Button-4>")
+            left_canvas.unbind_all("<Button-5>")
+
+        left_canvas.bind("<Enter>",enable_left_wheel)
+        left_canvas.bind("<Leave>",disable_left_wheel)
+
         right = ttk.LabelFrame(body,text="Plan de Shorts",padding=8)
         right.pack(side="left",fill="both",expand=True)
 
