@@ -899,7 +899,25 @@ class AutoShortApp:
                 verify_output(self.ffprobe,temp,info,settings,b-a)
                 if self.cancel_requested.is_set():
                     raise InterruptedError
-                os.replace(temp,destination)
+                try:
+                    os.replace(temp,destination)
+                except PermissionError:
+                    # Windows puede bloquear el MP4 de destino si está abierto en un reproductor.
+                    # No se borra ni se sobrescribe ese archivo: publicamos el nuevo con otro nombre.
+                    stem, suffix = destination.stem, destination.suffix
+                    version = 2
+                    while True:
+                        alternate = destination.with_name(f"{stem}_nuevo_{version:02d}{suffix}")
+                        if not alternate.exists():
+                            try:
+                                os.replace(temp,alternate)
+                                destination = alternate
+                                self.events.put(("status",f"El archivo anterior estaba en uso; guardado como {destination.name}"))
+                                break
+                            except FileExistsError:
+                                version += 1
+                                continue
+                        version += 1
                 partial_files.remove(temp)
                 completed += 1
                 self.events.put(("progress",completed,total,destination.name))
