@@ -169,3 +169,10 @@ si genera halos o amplifica grano, usar Adaptativo o Natural.
 - Si cambia el vídeo, el plan o la configuración, no se consideran reanudables los archivos de la sesión anterior.
 - Los archivos temporales `*.partial.mp4` se eliminan cuando se pausa o falla una exportación; nunca se consideran Shorts terminados.
 - El manifiesto se guarda como archivo oculto `.NOMBRE_autoshort_session.json` en la carpeta de salida.
+
+
+#### Diferencia entre Pausar y Cancelar
+
+- **Pausar**: permite que termine el Short que se está exportando, lo verifica y lo guarda; luego detiene la cola. Al volver a pulsar Exportar Shorts, continúa con los pendientes de la misma sesión.
+- **Cancelar**: interrumpe inmediatamente el proceso FFmpeg actual y detiene la cola. Los Shorts que ya se completaron y verificaron se conservan. El archivo parcial se elimina.
+- Ambos controles conservan los archivos completos. Cancelar no borra los Shorts ya exportados.
