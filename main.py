@@ -936,6 +936,7 @@ class AutoShortApp:
                     self.status.set("Exportación cancelada; se conservaron los Shorts completados.")
                     self.update_controls(False)
                 elif kind=="error":
+                    self.auto_export_after_plan=False
                     self.status.set("No se pudo completar la operación.")
                     self.detail.set(event[1][-500:])
                     self.update_controls(False)
