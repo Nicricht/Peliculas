@@ -56,6 +56,32 @@ class DialogueCutTests(unittest.TestCase):
         self.assertEqual(plan, [(0.0, 130)])
 
 
+
+class SilenceRemovalTests(unittest.TestCase):
+    def test_long_silence_is_shortened_to_quarter_second(self):
+        kept=main.build_keep_intervals(10,[(2,5)],1.0,.25)
+        self.assertEqual(kept,[(0.0,2.25),(5.0,10.0)])
+        self.assertAlmostEqual(main.kept_duration(kept),7.25)
+
+    def test_short_pauses_are_preserved(self):
+        kept=main.build_keep_intervals(10,[(2,2.7)],1.0,.25)
+        self.assertEqual(kept,[(0.0,10.0)])
+
+    def test_multiple_long_silences_keep_video_audio_alignment(self):
+        kept=main.build_keep_intervals(20,[(2,4),(8,11)],1.0,.25)
+        self.assertEqual(kept,[(0.0,2.25),(4.0,8.25),(11.0,20.0)])
+        self.assertAlmostEqual(main.kept_duration(kept),15.5)
+
+    def test_render_command_trims_video_and_audio_together(self):
+        info={"video_index":0,"width":320,"height":180,"fps":"12","audio":True,"color_transfer":None}
+        settings=main.Settings("original","720",False,False,False,5,"crop")
+        command=main.render_command("ffmpeg","input.mp4",info,0,10,settings,[],"output.mp4",audio_pauses=[(2,5)])
+        graph=command[command.index("-filter_complex")+1]
+        self.assertIn("trim=start=0.000000:end=2.250000",graph)
+        self.assertIn("atrim=start=0.000000:end=2.250000",graph)
+        self.assertIn("concat=n=2:v=1:a=1",graph)
+        self.assertIn("[acat]",command)
+
 class VisualTests(unittest.TestCase):
     def test_adaptive_conservative(self):
         clean, finish = main.visual_filters("Adaptativo")

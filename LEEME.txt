@@ -245,3 +245,10 @@ utiliza IA, modelos neuronales ni separación de voz/música.
 Los modos fixed, scene, adaptive y highlights siguen disponibles en las
 opciones avanzadas. Los efectos visuales existentes se conservan. No se
 generan subtítulos.
+
+
+## Eliminación sincronizada de silencios largos (sin IA)
+
+Al exportar, AutoShort analiza la pista de audio con FFmpeg silencedetect (umbral inicial -32 dB, duración mínima 1,0 s). Los silencios más largos se reducen a 0,25 s conservando el comienzo de la pausa. El mismo conjunto de intervalos se aplica a vídeo y audio mediante trim/atrim, setpts/asetpts y concat para evitar que imagen y sonido pierdan sincronía. Las pausas inferiores a 1 segundo se conservan intactas. La vista previa normal aplica el mismo tratamiento; la comparación antes/después mantiene el flujo de comparación sin recorte de silencios.
+
+La detección es acústica, no identifica habla. Música o ruido continuo pueden ocultar silencios, mientras que una pausa expresiva o respiración muy baja puede ser detectada y acortada. No se puede garantizar la separación de voz y música ni una comprensión semántica del diálogo. Si no se detecta una pausa, no se elimina nada. No se usan IA, modelos neuronales ni dependencias nuevas. La duración de salida se verifica contra el tiempo resultante después del recorte, no contra la duración original del fragmento.

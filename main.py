@@ -143,6 +143,30 @@ def detect_audio_pauses(ffmpeg, video, duration, noise_db=-32, min_silence=0.55)
     return pauses
 
 
+def build_keep_intervals(duration, pauses, min_silence=1.0, keep_silence=0.25):
+    """Return synchronized video/audio intervals, shortening long detected silences."""
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError("Duración inválida.")
+    if min_silence <= 0 or keep_silence < 0:
+        raise ValueError("Parámetros de silencio inválidos.")
+    intervals=[]
+    cursor=0.0
+    for raw_start,raw_end in sorted(pauses or []):
+        start=max(0.0,min(duration,float(raw_start)))
+        end=max(0.0,min(duration,float(raw_end)))
+        if end <= start or start < cursor or end-start < min_silence:
+            continue
+        preserved_end=min(end,start+keep_silence)
+        if preserved_end > cursor:
+            intervals.append((cursor,preserved_end))
+        cursor=end
+    if duration > cursor:
+        intervals.append((cursor,duration))
+    return [(a,b) for a,b in intervals if b-a > 0.01] or [(0.0,duration)]
+
+def kept_duration(intervals):
+    return sum(end-start for start,end in intervals)
+
 def build_dialogue_cut_plan(duration, target_seconds, pauses, tolerance=15,
                             min_segment=8):
     """Cut only inside detected pauses; prefer target duration but never force a speech cut.
@@ -478,6 +502,9 @@ class Settings:
     effect_hue: bool = False
     effect_vignette: bool = False
     effect_sharpen: bool = False
+    remove_silence: bool = True
+    silence_min: float = 1.0
+    silence_keep: float = 0.25
 
 
 QUALITY_PROFILES = {
@@ -490,7 +517,7 @@ QUALITY_PROFILES = {
 
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
-                   anchors=None, metrics=None, compare=False):
+                   anchors=None, metrics=None, compare=False, audio_pauses=None):
     vf = make_video_filter(info, settings.output_format, settings.resolution, settings.mirror,
                            settings.zoom, settings.glitch, settings.interval, settings.fill_mode,
                            start, end, scenes, anchors,
@@ -498,40 +525,36 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                            settings.effect_flash, settings.effect_hue, settings.effect_vignette, settings.effect_sharpen)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-i",str(video)]
     command += ["-t",f"{end-start:.6f}"]
-    layered = settings.visual == "Profesional"
-    if compare:
+    trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
+    if trim_silence:
+        intervals=build_keep_intervals(end-start,audio_pauses,settings.silence_min,settings.silence_keep)
+        parts=[]
+        for index,(a,b) in enumerate(intervals):
+            parts.append("[0:{}]trim=start={:.6f}:end={:.6f},setpts=PTS-STARTPTS[v{}]".format(info.get("video_index"),a,b,index))
+            parts.append("[0:a:0]atrim=start={:.6f}:end={:.6f},asetpts=PTS-STARTPTS[a{}]".format(a,b,index))
+        concat_inputs="".join("[v{}][a{}]".format(i,i) for i in range(len(intervals)))
+        parts.append("{}concat=n={}:v=1:a=1[vcat][acat]".format(concat_inputs,len(intervals)))
+        parts.append("[vcat]{}[out]".format(vf))
+        command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[acat]"]
+    elif compare:
         before = make_video_filter(info, settings.output_format, settings.resolution,
                                    settings.mirror, settings.zoom, settings.glitch,
                                    settings.interval, settings.fill_mode, start, end,
                                    scenes, anchors, color=False)
-        if layered:
-            graph = (f"[0:{info['video_index']}]split=3[original][base][detail];"
-                     "[detail]gblur=sigma=1.15:steps=2[soft];"
-                     "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered];"
-                     f"[original]{before}[left];[layered]{vf}[right];"
-                     "[left][right]hstack=inputs=2[out]")
-        else:
-            graph = (f"[0:{info['video_index']}]split=2[original][edited];"
-                     f"[original]{before}[left];[edited]{vf}[right];"
-                     "[left][right]hstack=inputs=2[out]")
-        command += ["-filter_complex_threads","2","-filter_complex",graph,"-map","[out]"]
-    elif layered:
-        graph = (f"[0:{info['video_index']}]split=2[base][detail];"
-                 "[detail]gblur=sigma=1.15:steps=2[soft];"
-                 "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered];"
-                 f"[layered]{vf}[out]")
+        graph = ("[0:{}]split=2[original][edited];".format(info.get("video_index")) +
+                 "[original]{}[left];[edited]{}[right];".format(before,vf) +
+                 "[left][right]hstack=inputs=2[out]")
         command += ["-filter_complex_threads","2","-filter_complex",graph,"-map","[out]"]
     else:
-        command += ["-map",f"0:{info['video_index']}","-filter_threads","2","-vf",vf]
-    command += ["-map","0:a:0?","-sn","-dn","-c:v","libx264",
-                "-preset",QUALITY_PROFILES[settings.quality][0],
-                "-crf",str(QUALITY_PROFILES[settings.quality][1]),
-                "-pix_fmt","yuv420p","-c:a","aac","-b:a","192k"]
+        command += ["-map","0:{}".format(info.get("video_index")),"-filter_threads","2","-vf",vf]
+    if not trim_silence:
+        command += ["-map","0:a:0?"]
+    command += ["-sn","-dn","-c:v","libx264","-preset",QUALITY_PROFILES[settings.quality][0],
+                "-crf",str(QUALITY_PROFILES[settings.quality][1]),"-pix_fmt","yuv420p","-c:a","aac","-b:a","192k"]
     if info["audio"] and settings.normalize_audio:
         command += ["-af","loudnorm=I=-16:TP=-1.5:LRA=11","-ar","48000"]
     command += ["-movflags","+faststart","-progress","pipe:1",str(destination)]
     return command
-
 
 def verify_output(ffprobe, destination, info, settings, expected):
     result = probe_media(ffprobe,destination)
@@ -809,7 +832,13 @@ class AutoShortApp:
                 dest = preview_dir/f"preview_{os.getpid()}_{i+1}.mp4"
                 anchors = smart_anchors(video,a,end,scenes) if settings.fill_mode=="smart" and settings.output_format=="vertical" else None
                 metrics = analyze_visual(self.ffmpeg,video,info,a,b) if settings.visual=="Adaptativo" else None
-                cmd = render_command(self.ffmpeg,video,info,a,end,settings,scenes,dest,anchors,metrics,compare)
+                audio_pauses = []
+                if info["audio"] and settings.remove_silence:
+                    self.events.put(("status","Detectando silencios largos para la vista previa..."))
+                    all_pauses = detect_audio_pauses(self.ffmpeg,video,info["duration"],min_silence=settings.silence_min)
+                    audio_pauses = [(max(0.0,x-a),min(end-a,y-a)) for x,y in all_pauses if y>a and x<end]
+                cmd = render_command(self.ffmpeg,video,info,a,end,settings,scenes,dest,anchors,metrics,compare,
+                                     audio_pauses if info["audio"] and settings.remove_silence and not compare else None)
                 run_capture(cmd)
                 self.events.put(("preview",str(dest),compare))
             except Exception as exc:
@@ -889,6 +918,10 @@ class AutoShortApp:
             if settings.fill_mode=="smart" and settings.output_format=="vertical" and not scenes:
                 self.events.put(("status","Detectando escenas para el encuadre inteligente..."))
                 scenes,_=analyze_signals(self.ffmpeg,video,info)
+            all_pauses=[]
+            if info["audio"] and settings.remove_silence:
+                self.events.put(("status","Detectando silencios largos para conservar 0,25 s de pausa..."))
+                all_pauses=detect_audio_pauses(self.ffmpeg,video,info["duration"],min_silence=settings.silence_min)
             completed = 0
             total = len(plan)
             for index,(a,b) in enumerate(plan):
@@ -898,9 +931,12 @@ class AutoShortApp:
                     self.events.put(("paused",))
                     return
                 destination = output/f"{safe_stem(video)}_short_{index+1:03d}.mp4"
+                clip_pauses=[(max(0.0,x-a),min(b-a,y-a)) for x,y in all_pauses if y>a and x<b]
+                keep_intervals=build_keep_intervals(b-a,clip_pauses,settings.silence_min,settings.silence_keep) if info["audio"] and settings.remove_silence else [(0.0,b-a)]
+                expected_duration=kept_duration(keep_intervals)
                 if resume_allowed and destination.is_file():
                     try:
-                        verify_output(self.ffprobe,destination,info,settings,b-a)
+                        verify_output(self.ffprobe,destination,info,settings,expected_duration)
                         completed += 1
                         self.events.put(("progress",completed,total,destination.name))
                         continue
@@ -915,10 +951,10 @@ class AutoShortApp:
                 if settings.visual == "Adaptativo":
                     self.events.put(("status",f"Analizando calidad visual: Short {index+1} de {total}"))
                     metrics = analyze_visual(self.ffmpeg,video,info,a,b,self.cancel_requested.is_set)
-                cmd=render_command(self.ffmpeg,video,info,a,b,settings,scenes,temp,anchors,metrics)
+                cmd=render_command(self.ffmpeg,video,info,a,b,settings,scenes,temp,anchors,metrics,audio_pauses=clip_pauses if info["audio"] and settings.remove_silence else None)
                 self.events.put(("status",f"Exportando Short {index+1} de {total}"))
                 self.execute_export(cmd,lambda t:self.events.put(("rendering",100*(completed+max(0,min(t/(b-a),.99)))/total)))
-                verify_output(self.ffprobe,temp,info,settings,b-a)
+                verify_output(self.ffprobe,temp,info,settings,expected_duration)
                 if self.cancel_requested.is_set():
                     raise InterruptedError
                 try:
