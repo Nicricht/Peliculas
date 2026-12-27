@@ -485,6 +485,7 @@ class AutoShortApp:
         self.plan_key = None
         self.busy = False
         self.cancel_requested = threading.Event()
+        self.pause_requested = threading.Event()
         self.current_process = None
         self.build_ui()
         for var in (self.video,self.duration,self.cut_mode,self.tolerance,self.highlights):
@@ -572,8 +573,10 @@ class AutoShortApp:
         self.plan_button.pack(side="left")
         self.start_button = ttk.Button(row,text="Exportar Shorts",command=self.export,state="disabled")
         self.start_button.pack(side="left",padx=6)
-        self.cancel_button = ttk.Button(row,text="Pausar exportación",command=self.cancel,state="disabled")
-        self.cancel_button.pack(side="left")
+        self.pause_button = ttk.Button(row,text="Pausar",command=self.pause,state="disabled")
+        self.pause_button.pack(side="left")
+        self.cancel_button = ttk.Button(row,text="Cancelar",command=self.cancel,state="disabled")
+        self.cancel_button.pack(side="left",padx=6)
         ttk.Button(row,text="Abrir salida",command=self.open_output).pack(side="right")
         ttk.Label(outer,textvariable=self.count,style="Count.TLabel").pack(anchor="w")
         ttk.Progressbar(outer,variable=self.progress,maximum=100).pack(fill="x",pady=5)
@@ -618,6 +621,7 @@ class AutoShortApp:
         self.start_button.configure(state="normal" if not busy and valid else "disabled")
         for b in self.review_buttons:
             b.configure(state="normal" if not busy and valid else "disabled")
+        self.pause_button.configure(state="normal" if exporting else "disabled")
         self.cancel_button.configure(state="normal" if exporting else "disabled")
 
     def create_plan(self):
@@ -733,6 +737,7 @@ class AutoShortApp:
             messagebox.showerror("AutoShort",str(exc))
             return
         self.cancel_requested.clear()
+        self.pause_requested.clear()
         self.update_controls(True,True)
         self.progress.set(0)
         self.set_count(0,len(self.cut_plan))
@@ -793,6 +798,9 @@ class AutoShortApp:
             for index,(a,b) in enumerate(plan):
                 if self.cancel_requested.is_set():
                     raise InterruptedError
+                if self.pause_requested.is_set():
+                    self.events.put(("paused",))
+                    return
                 destination = output/f"{safe_stem(video)}_short_{index+1:03d}.mp4"
                 if resume_allowed and destination.is_file():
                     try:
@@ -821,6 +829,9 @@ class AutoShortApp:
                 partial_files.remove(temp)
                 completed += 1
                 self.events.put(("progress",completed,total,destination.name))
+                if self.pause_requested.is_set():
+                    self.events.put(("paused",))
+                    return
             self.events.put(("done",str(output),total))
         except InterruptedError:
             for path in partial_files:
@@ -834,8 +845,13 @@ class AutoShortApp:
     def set_count(self,created,total):
         self.count.set(f"Total: {total}    Creados: {created}    Pendientes: {total-created}")
 
+    def pause(self):
+        self.pause_requested.set()
+        self.status.set("Pausa solicitada; se terminará el Short actual y se conservará el progreso.")
+
     def cancel(self):
         self.cancel_requested.set()
+        self.pause_requested.clear()
         process=self.current_process
         if process and process.poll() is None:
             try:
@@ -881,6 +897,9 @@ class AutoShortApp:
                     self.set_count(event[2],event[2])
                     self.status.set(f"Completado: {event[2]} Shorts verificados.")
                     self.detail.set(event[1])
+                    self.update_controls(False)
+                elif kind=="paused":
+                    self.status.set("Exportación pausada. Pulsa Exportar Shorts para continuar con los pendientes.")
                     self.update_controls(False)
                 elif kind=="cancelled":
                     self.status.set("Exportación cancelada; se conservaron los Shorts completados.")
