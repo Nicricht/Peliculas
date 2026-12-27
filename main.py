@@ -133,8 +133,12 @@ def make_video_filter(output_format, resolution, mirror, zoom, glitch, interval,
             f"scale={w}:{h}"
         )
     if glitch:
-        enable = f"gte(t,5)*lt(mod(t-5,{interval}),0.12)"
-        filters.append(f"rgbashift=rh=4:rv=0:bh=-4:bv=0:enable='{enable}'")
+        # Destello RGB corto y periódico, sin generar listas de intervalos.
+        enable = f"gte(t,5)*lt(mod(t-5,{interval}),0.10)"
+        filters.append(f"rgbashift=rh=3:rv=0:bh=-3:bv=0:enable='{enable}'")
+    # Acabado moderado: contraste, saturación y nitidez sin filtros pesados.
+    filters.append("eq=contrast=1.04:saturation=1.06:brightness=0.005")
+    filters.append("unsharp=5:5:0.35:3:3:0.0")
     return ",".join(filters) if filters else None
 
 
@@ -161,6 +165,9 @@ class AutoShortApp:
         self.status = tk.StringVar(value="Selecciona un vídeo para comenzar.")
         self.detail = tk.StringVar(value="Listo")
         self.progress_value = tk.DoubleVar(value=0)
+        self.videos_total = tk.StringVar(value="Vídeos por crear: --")
+        self.videos_created = tk.StringVar(value="Vídeos creados: 0")
+        self.progress_text = tk.StringVar(value="Esperando análisis")
 
         self.events = queue.Queue()
         self.worker = None
@@ -264,8 +271,14 @@ class AutoShortApp:
         self.cancel_button.pack(side="left")
         ttk.Button(row, text="Abrir salida", command=self.open_output).pack(side="right")
 
+        ttk.Label(outer, text="5. Progreso de generación", font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(9, 3))
+        stats = ttk.Frame(outer)
+        stats.pack(fill="x")
+        ttk.Label(stats, textvariable=self.videos_total, font=("Segoe UI", 10, "bold")).pack(side="left")
+        ttk.Label(stats, textvariable=self.videos_created, font=("Segoe UI", 10, "bold")).pack(side="right")
         ttk.Progressbar(outer, variable=self.progress_value, maximum=100).pack(fill="x", pady=7)
-        ttk.Label(outer, textvariable=self.status, wraplength=760).pack(anchor="w")
+        ttk.Label(outer, textvariable=self.progress_text, foreground="#475569").pack(anchor="w")
+        ttk.Label(outer, textvariable=self.status, wraplength=760).pack(anchor="w", pady=(4, 0))
         ttk.Label(outer, textvariable=self.detail, foreground="#64748b").pack(anchor="w", pady=(3, 0))
         ttk.Label(outer, text="Todo el procesamiento es local. El audio original se conserva.",
                   foreground="#64748b").pack(anchor="w", side="bottom", pady=(10, 0))
@@ -331,6 +344,10 @@ class AutoShortApp:
     def show_plan(self, video, plan, scene_count):
         self.cut_plan = plan
         self.plan_video = video
+        self.videos_total.set(f"Vídeos por crear: {len(plan)}")
+        self.videos_created.set("Vídeos creados: 0")
+        self.progress_text.set(f"0 de {len(plan)} vídeos creados")
+        self.progress_value.set(0)
         window = tk.Toplevel(self.root)
         window.title("Revisar cortes de AutoShort")
         window.geometry("570x430")
@@ -391,6 +408,9 @@ class AutoShortApp:
         self.plan_button.configure(state="disabled")
         self.cancel_button.configure(state="normal")
         self.progress_value.set(0)
+        self.videos_total.set(f"Vídeos por crear: {len(self.cut_plan)}")
+        self.videos_created.set("Vídeos creados: 0")
+        self.progress_text.set(f"0 de {len(self.cut_plan)} vídeos creados")
         self.cancel_requested = False
         self.worker = threading.Thread(target=self.export_worker,
                                        args=(self.plan_video, output, list(self.cut_plan), settings),
@@ -453,15 +473,20 @@ class AutoShortApp:
                     _, percent, current, total, filename = event
                     self.progress_value.set(percent)
                     self.status.set(f"Exportando Short {current} de {total}")
+                    self.videos_created.set(f"Vídeos creados: {current}")
+                    self.progress_text.set(f"{current} de {total} vídeos creados")
                     self.detail.set(filename)
                 elif event[0] == "done":
                     _, folder, total = event
                     self.progress_value.set(100)
+                    self.videos_created.set(f"Vídeos creados: {total}")
+                    self.progress_text.set(f"{total} de {total} vídeos creados · 100 %")
                     self.status.set(f"Completado: {total} Shorts generados.")
                     self.detail.set(folder)
                     self.finish()
                     messagebox.showinfo("AutoShort", f"Se generaron {total} Shorts en:\n{folder}")
                 elif event[0] == "cancelled":
+                    self.progress_text.set(f"Proceso detenido · {self.videos_created.get()}")
                     self.status.set("Proceso cancelado. Los Shorts terminados se conservaron.")
                     self.finish()
                 elif event[0] == "error":
