@@ -1,569 +1,737 @@
 import os
 import math
 import re
+import json
 import shutil
+import statistics
+import sysconfig
+from bisect import bisect_left, bisect_right
 import subprocess
 import threading
 import queue
+import tempfile
 from pathlib import Path
+from dataclasses import dataclass
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox, simpledialog
+from tkinter import ttk, filedialog, messagebox
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
+FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def find_executable(name):
     found = shutil.which(name)
     if found:
         return found
-    for candidate in (
-        Path(r"C:\ffmpeg\bin") / f"{name}.exe",
-        Path(r"C:\Program Files\FFmpeg\bin") / f"{name}.exe",
-        Path.home() / "ffmpeg" / "bin" / f"{name}.exe",
-    ):
+    for folder in (Path(r"C:\ffmpeg\bin"), Path(r"C:\Program Files\FFmpeg\bin"),
+                   Path.home() / "ffmpeg" / "bin"):
+        candidate = folder / (name + ".exe")
         if candidate.exists():
             return str(candidate)
     return None
 
 
+def audio_separator_executable():
+    found = shutil.which("audio-separator")
+    if found:
+        return found
+    candidate = Path(sysconfig.get_path("scripts")) / ("audio-separator.exe" if os.name=="nt" else "audio-separator")
+    return str(candidate) if candidate.is_file() else None
+
+
 def run_capture(command):
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     result = subprocess.run(command, capture_output=True, text=True,
-                            encoding="utf-8", errors="replace",
-                            creationflags=flags)
+                            encoding="utf-8", errors="replace", creationflags=FLAGS)
     if result.returncode:
         raise RuntimeError((result.stderr or result.stdout or "Error desconocido")[-3000:])
     return result.stdout.strip()
 
 
-def probe_duration(ffprobe, video):
-    value = run_capture([
-        ffprobe, "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", str(video)
-    ])
-    duration = float(value)
+def probe_media(ffprobe, video):
+    data = json.loads(run_capture([ffprobe, "-v", "error", "-show_streams",
+                                  "-show_format", "-of", "json", str(video)]))
+    streams = data["streams"]
+    v = next((s for s in streams if s["codec_type"] == "video" and
+              not s.get("disposition", {}).get("attached_pic")), None)
+    if not v:
+        raise ValueError("No se encontró una pista de vídeo.")
+    duration = float(data["format"]["duration"])
     if not math.isfinite(duration) or duration <= 0:
-        raise RuntimeError("La duración del vídeo no es válida.")
-    return duration
+        raise ValueError("Duración inválida.")
+    width, height = int(v["width"]), int(v["height"])
+    rotation = next((s.get("rotation", 0) for s in v.get("side_data_list", [])
+                     if "rotation" in s), 0)
+    if abs(int(rotation)) % 180 == 90:
+        width, height = height, width
+    try:
+        n, d = map(int, v["avg_frame_rate"].split("/"))
+        fps = n / d
+        if not 1 <= fps <= 120:
+            raise ValueError
+        rate = f"{n}/{d}"
+    except (KeyError, ValueError, ZeroDivisionError):
+        rate = "30"
+    return {"duration": duration, "width": width, "height": height,
+            "fps": rate, "video_index": v["index"],
+            "audio": any(s["codec_type"] == "audio" for s in streams)}
 
 
-def detect_scene_changes(ffmpeg, video, threshold=0.30):
-    """Obtiene marcas de cambio visual usando el detector scene de FFmpeg."""
-    command = [
-        ffmpeg, "-hide_banner", "-i", str(video),
-        "-vf", f"select='gt(scene,{threshold})',showinfo",
-        "-an", "-f", "null", "-"
-    ]
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    result = subprocess.run(command, capture_output=True, text=True,
-                            encoding="utf-8", errors="replace",
-                            creationflags=flags)
-    log = result.stderr or ""
-    times = []
-    for match in re.finditer(r"pts_time:([0-9]+(?:\.[0-9]+)?)", log):
-        value = float(match.group(1))
-        if value > 0:
-            times.append(value)
-    return sorted(set(times))
+def probe_duration(ffprobe, video):
+    return probe_media(ffprobe, video)["duration"]
+
+
+def analyze_signals(ffmpeg, video, info, audio=False, threshold=0.30):
+    """Analyse at small resolution; EBU R128 is a loudness proxy, not relevance."""
+    command = [ffmpeg, "-hide_banner", "-nostats", "-i", str(video),
+               "-map", f"0:{info['video_index']}", "-vf",
+               f"scale=320:-2,select='gt(scene,{threshold})',showinfo",
+               "-sn", "-dn"]
+    if audio and info["audio"]:
+        command += ["-map", "0:a:0", "-af", "ebur128"]
+    else:
+        command += ["-an"]
+    command += ["-f", "null", "-"]
+    # Read incremental logs, retaining only timestamps and one loudness sample/sec.
+    scenes, levels = [], {}
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as error:
+        with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                              text=True, encoding="utf-8", errors="replace",
+                              creationflags=FLAGS) as process:
+            for line in process.stderr:
+                m = re.search(r"pts_time:([\d.]+)", line)
+                if m and 0 < float(m[1]) < info["duration"]:
+                    scenes.append(float(m[1]))
+                m = re.search(r"t:\s*([\d.]+).*?M:\s*(-?[\d.]+)", line)
+                if m:
+                    t, level = int(float(m[1])), float(m[2])
+                    if -100 < level < 10:
+                        levels[t] = max(level, levels.get(t, -100))
+                if "Error" in line or "Invalid" in line:
+                    error.write(line)
+            if process.wait():
+                error.seek(0)
+                raise RuntimeError("Falló el análisis FFmpeg: " + error.read()[-2000:])
+    return sorted(set(scenes)), levels
+
+
+def adaptive_scenes(video):
+    try:
+        from scenedetect import detect, AdaptiveDetector
+    except ImportError as exc:
+        raise RuntimeError("Instala el detector opcional: py -m pip install scenedetect opencv-python") from exc
+    scenes = detect(str(video), AdaptiveDetector())
+    return [start.get_seconds() for start, _ in scenes if start.get_seconds() > 0]
 
 
 def build_cut_plan(duration, target_seconds, mode="fixed", scene_times=None, tolerance=8):
-    """Crea intervalos consecutivos. En modo escena, acerca los límites a cortes visuales."""
-    boundaries = [0.0]
-    cursor = 0.0
-    scene_times = scene_times or []
-    while cursor + target_seconds < duration:
+    """Complete chronological coverage, without gaps or discarded tail."""
+    if not math.isfinite(duration) or duration <= 0 or target_seconds <= 0:
+        raise ValueError("Duración inválida.")
+    scenes = sorted(t for t in (scene_times or []) if 0 < t < duration)
+    bounds = [0.0]
+    while bounds[-1] + target_seconds < duration:
+        cursor = bounds[-1]
         target = cursor + target_seconds
-        chosen = target
-        if mode == "scene":
-            candidates = [t for t in scene_times
-                          if cursor + max(5, target_seconds * 0.65) <= t <=
-                          min(duration - 1, target + tolerance)]
-            if candidates:
-                chosen = min(candidates, key=lambda t: abs(t - target))
-        if chosen <= cursor:
-            chosen = target
-        boundaries.append(chosen)
-        cursor = chosen
-    boundaries.append(duration)
-    return [(boundaries[i], boundaries[i + 1]) for i in range(len(boundaries) - 1)
-            if boundaries[i + 1] - boundaries[i] > 0.25]
+        lo = bisect_left(scenes, max(target-tolerance, cursor+target_seconds*.65))
+        hi = bisect_right(scenes, min(target+tolerance, duration-1))
+        candidates = scenes[lo:hi]
+        chosen = min(candidates, key=lambda t: abs(t-target)) if mode != "fixed" and candidates else target
+        if duration-chosen < min(5, target_seconds*.2):
+            break
+        bounds.append(chosen)
+    bounds.append(duration)
+    return list(zip(bounds, bounds[1:]))
+
+
+def build_highlights(duration, target, scenes, levels, limit):
+    """Rank non-overlapping windows using scene density and relative loudness."""
+    if duration <= target:
+        return [(0.0, duration)]
+    baseline = statistics.median(levels.values()) if levels else -40
+    # Candidate windows at regular intervals and near scene boundaries.
+    step = max(1, target / 2)
+    starts = {0.0, duration-target}
+    starts.update(min(i*step, duration-target) for i in range(int(duration/step)+1))
+    starts.update(min(max(0, t-target*.2), duration-target) for t in scenes)
+    scenes = sorted(scenes)
+    level_times = sorted(levels)
+    scored = []
+    for start in sorted(starts):
+        end = start + target
+        count = bisect_left(scenes,end)-bisect_left(scenes,start)
+        peak_times = level_times[bisect_left(level_times,start):bisect_left(level_times,end)]
+        peaks = [max(0, levels[t]-baseline) for t in peak_times]
+        peak_score = min(1, sum(sorted(peaks, reverse=True)[:3]) / 30)
+        visual = min(1, count / max(2, target/5))
+        score = .6*visual + .4*peak_score
+        scored.append((score, start, end))
+    picked = []
+    for _, start, end in sorted(scored, key=lambda row: (-row[0], row[1])):
+        if all(end <= a or start >= b for a,b in picked):
+            picked.append((start,end))
+            if len(picked) >= limit:
+                break
+    return sorted(picked)
 
 
 def safe_stem(path):
-    name = Path(path).stem
-    return "".join(c if c.isalnum() or c in "-_" else "_" for c in name)[:80] or "video"
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in Path(path).stem)[:80] or "video"
 
 
-def make_video_filter(output_format, resolution, mirror, zoom, glitch, interval, fill_mode):
-    filters = []
+def smart_anchors(video, start, end, scene_times):
+    """FrameShift-inspired stationary crop per scene, using sparse Haar face detection."""
+    try:
+        import cv2
+    except ImportError as exc:
+        raise RuntimeError("Para encuadre inteligente instala: py -m pip install opencv-python") from exc
+    cv2.setNumThreads(2)
+    classifier = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    if classifier.empty():
+        raise RuntimeError("No se encontró el clasificador de rostros de OpenCV.")
+    cap = cv2.VideoCapture(str(video))
+    if not cap.isOpened():
+        raise RuntimeError("OpenCV no pudo abrir el vídeo para el encuadre.")
+    bounds = [start] + [t for t in scene_times if start < t < end] + [end]
+    anchors = []
+    try:
+        for a,b in zip(bounds,bounds[1:]):
+            centers = []
+            for fraction in (.2,.5,.8):
+                cap.set(cv2.CAP_PROP_POS_MSEC, (a+(b-a)*fraction)*1000)
+                ok, frame = cap.read()
+                if not ok:
+                    continue
+                height,width = frame.shape[:2]
+                if width > 480:
+                    frame = cv2.resize(frame, (480, max(1, round(height*480/width))))
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                faces = classifier.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=5, minSize=(22,22))
+                if len(faces):
+                    # Largest face is a cheap proxy for subject prominence, not speaker identity.
+                    x,y,w,h = max(faces, key=lambda f: f[2]*f[3])
+                    centers.append((x+w/2)/gray.shape[1])
+            anchors.append((a-start, statistics.median(centers) if centers else .5))
+    finally:
+        cap.release()
+    return anchors
+
+
+def dimensions(info, output_format, resolution):
+    r = int(resolution)
     if output_format == "vertical":
-        height = int(resolution)
-        width = round(height * 9 / 16)
-        if fill_mode == "blur":
-            # Fondo ampliado y desenfocado, con el vídeo completo encima.
-            filters.append(
-                f"split=2[bg][fg];"
-                f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase,"
-                f"crop={width}:{height},boxblur=20:2[blur];"
-                f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease[front];"
-                f"[blur][front]overlay=(W-w)/2:(H-h)/2,setsar=1"
-            )
-        elif fill_mode == "fit":
-            filters.append(
-                f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
-            )
+        return (r, round(r*16/9/2)*2)
+    return (max(2, info["width"]//2*2), max(2, info["height"]//2*2))
+
+
+def effect_times(start, end, interval, scenes):
+    """Aim at scene boundaries near a cadence; keep space between effects."""
+    local = [t-start for t in scenes if start+1 < t < end-1.5]
+    times = []
+    target = min(5, interval/2)
+    while target+1.5 < end-start:
+        nearby = [t for t in local if abs(t-target)<=2]
+        chosen = min(nearby,key=lambda t:abs(t-target)) if nearby else target
+        if not times or chosen-times[-1] >= max(3,interval-4):
+            times.append(chosen)
+        target += interval
+    return times
+
+
+def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
+                      interval, fill_mode, start, end, scenes, anchors=None):
+    w,h = dimensions(info, output_format, resolution)
+    filters = ["setpts=PTS-STARTPTS"]
+    if output_format == "vertical":
+        if fill_mode == "fit":
+            filters += [f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black"]
         else:
-            filters.append(
-                f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-                f"crop={width}:{height},setsar=1"
-            )
+            center = ".5"
+            if anchors:
+                center = f"{anchors[-1][1]:.5f}"
+                for (t,x),(next_t,_) in reversed(list(zip(anchors,anchors[1:]))):
+                    center = f"if(lt(t,{next_t:.4f}),{x:.5f},{center})"
+            filters += [f"scale={w}:{h}:force_original_aspect_ratio=increase:force_divisible_by=2",
+                        f"crop={w}:{h}:x='max(0,min(iw-ow,iw*({center})-ow/2))':y=(ih-oh)/2"]
+    else:
+        filters.append(f"scale={w}:{h}")
+    filters.append("setsar=1")
     if mirror:
         filters.append("hflip")
-    if zoom:
-        # Zoom suave y periódico usando expresiones de tiempo, sin listas gigantes.
-        if output_format == "vertical":
-            w, h = round(int(resolution) * 9 / 16), int(resolution)
-        else:
-            w, h = 1280, 720
-        filters.append(
-            f"scale=iw*1.08:ih*1.08,"
-            f"crop=iw/1.08:ih/1.08,"
-            f"scale={w}:{h}"
-        )
-    if glitch:
-        # Destello RGB corto y periódico, sin generar listas de intervalos.
-        enable = f"gte(t,5)*lt(mod(t-5,{interval}),0.10)"
-        filters.append(f"rgbashift=rh=3:rv=0:bh=-3:bv=0:enable='{enable}'")
-    # Acabado moderado: contraste, saturación y nitidez sin filtros pesados.
-    filters.append("eq=contrast=1.04:saturation=1.06:brightness=0.005")
-    filters.append("unsharp=5:5:0.35:3:3:0.0")
-    return ",".join(filters) if filters else None
+    times = effect_times(start,end,interval,scenes)
+    ztimes = times[::2] if glitch else times
+    gtimes = times[1::2] if zoom else times
+    if zoom and ztimes:
+        bumps = "+".join(f"if(between(in_time,{t:.4f},{t+1.2:.4f}),sin(PI*(in_time-{t:.4f})/1.2),0)" for t in ztimes)
+        filters.append(f"fps={info['fps']}")
+        filters.append(f"zoompan=z='1+0.07*({bumps})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={w}x{h}:fps={info['fps']}")
+    if glitch and gtimes:
+        enable = "+".join(f"between(t,{t:.4f},{t+.10:.4f})" for t in gtimes)
+        filters.append(f"rgbashift=rh=3:bh=-3:enable='{enable}'")
+    filters += ["eq=contrast=1.025:saturation=1.035", "unsharp=5:5:0.25:3:3:0"]
+    return ",".join(filters)
+
+
+@dataclass(frozen=True)
+class Settings:
+    output_format: str
+    resolution: str
+    mirror: bool
+    zoom: bool
+    glitch: bool
+    interval: int
+    fill_mode: str
+    vocals: bool
+
+
+def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
+                   anchors=None, vocal_path=None):
+    vf = make_video_filter(info, settings.output_format, settings.resolution, settings.mirror,
+                           settings.zoom, settings.glitch, settings.interval, settings.fill_mode,
+                           start, end, scenes, anchors)
+    command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-i",str(video)]
+    if vocal_path:
+        command += ["-i",str(vocal_path)]
+    command += ["-t",f"{end-start:.6f}","-map",f"0:{info['video_index']}",
+                "-map","1:a:0" if vocal_path else "0:a:0?","-sn","-dn",
+                "-filter_threads","2","-vf",vf,"-c:v","libx264","-preset","veryfast",
+                "-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k",
+                "-movflags","+faststart","-progress","pipe:1",str(destination)]
+    return command
+
+
+def verify_output(ffprobe, destination, info, settings, expected):
+    result = probe_media(ffprobe,destination)
+    if (result["width"],result["height"]) != dimensions(info,settings.output_format,settings.resolution):
+        raise RuntimeError("Resolución de salida incorrecta.")
+    if abs(result["duration"]-expected) > max(.35,expected*.015):
+        raise RuntimeError("La duración exportada no coincide con el plan.")
+    if info["audio"] and not result["audio"]:
+        raise RuntimeError("Se perdió la pista de audio.")
 
 
 class AutoShortApp:
     def __init__(self, root):
         self.root = root
         root.title("AutoShort")
-        root.geometry("820x850")
-        root.minsize(720, 720)
-        root.configure(bg="#f4f6f8")
-
+        root.geometry("1000x660")
+        root.minsize(850, 610)
         self.video = tk.StringVar()
         self.output = tk.StringVar()
         self.duration = tk.StringVar(value="60")
-        self.resolution = tk.StringVar(value="1080")
+        self.resolution = tk.StringVar(value="720")
         self.output_format = tk.StringVar(value="vertical")
         self.cut_mode = tk.StringVar(value="scene")
-        self.scene_tolerance = tk.StringVar(value="8")
+        self.tolerance = tk.StringVar(value="8")
+        self.highlights = tk.StringVar(value="10")
         self.fill_mode = tk.StringVar(value="crop")
         self.mirror = tk.BooleanVar(value=False)
         self.zoom = tk.BooleanVar(value=True)
-        self.glitch = tk.BooleanVar(value=True)
-        self.effect_interval = tk.StringVar(value="15")
-        self.status = tk.StringVar(value="Selecciona un vídeo para comenzar.")
-        self.detail = tk.StringVar(value="Listo")
-        self.progress_value = tk.DoubleVar(value=0)
-        self.videos_total = tk.StringVar(value="Vídeos por crear: --")
-        self.videos_created = tk.StringVar(value="Vídeos creados: 0")
-        self.progress_text = tk.StringVar(value="Esperando análisis")
-
+        self.glitch = tk.BooleanVar(value=False)
+        self.interval = tk.StringVar(value="15")
+        self.vocals = tk.BooleanVar(value=False)
+        self.status = tk.StringVar(value="Selecciona un vídeo.")
+        self.detail = tk.StringVar()
+        self.count = tk.StringVar(value="Total: —    Creados: 0    Pendientes: —")
+        self.progress = tk.DoubleVar()
         self.events = queue.Queue()
-        self.worker = None
-        self.cancel_requested = False
-        self.current_process = None
         self.ffmpeg = find_executable("ffmpeg")
         self.ffprobe = find_executable("ffprobe")
         self.cut_plan = []
-        self.plan_video = None
+        self.scenes = []
+        self.info = None
+        self.plan_key = None
+        self.busy = False
+        self.cancel_requested = threading.Event()
+        self.current_process = None
         self.build_ui()
-        self.check_tools()
-        root.after(150, self.poll_events)
+        for var in (self.video,self.duration,self.cut_mode,self.tolerance,self.highlights):
+            var.trace_add("write", self.invalidate)
+        if not self.ffmpeg or not self.ffprobe:
+            self.status.set("No se encontró FFmpeg/FFprobe. Consulta LEEME.txt.")
+        root.after(100, self.poll_events)
 
     def build_ui(self):
         style = ttk.Style()
-        try:
+        if "clam" in style.theme_names():
             style.theme_use("clam")
-        except tk.TclError:
-            pass
         style.configure("TFrame", background="#f4f6f8")
-        style.configure("Card.TFrame", background="white")
-        style.configure("TLabel", background="#f4f6f8", foreground="#1f2937",
-                        font=("Segoe UI", 10))
-        style.configure("Title.TLabel", font=("Segoe UI", 23, "bold"), foreground="#172033")
-        style.configure("CardTitle.TLabel", background="white", font=("Segoe UI", 11, "bold"))
-        style.configure("TButton", font=("Segoe UI", 10), padding=(10, 7))
-        style.configure("Accent.TButton", font=("Segoe UI", 10, "bold"), padding=(14, 9))
+        style.configure("TLabel", background="#f4f6f8", foreground="#172033", font=("Segoe UI",10))
+        style.configure("Title.TLabel", font=("Segoe UI",23,"bold"))
+        style.configure("Count.TLabel", font=("Segoe UI",13,"bold"))
+        style.configure("TButton", padding=(8,5))
+        outer = ttk.Frame(self.root,padding=14)
+        outer.pack(fill="both",expand=True)
+        ttk.Label(outer,text="AutoShort",style="Title.TLabel").pack(anchor="w")
+        for label,var,fn in (("Vídeo",self.video,self.choose_video),("Destino",self.output,self.choose_output)):
+            row = ttk.Frame(outer)
+            row.pack(fill="x",pady=3)
+            ttk.Label(row,text=label,width=9).pack(side="left")
+            ttk.Entry(row,textvariable=var).pack(side="left",fill="x",expand=True)
+            ttk.Button(row,text="Examinar",command=fn).pack(side="left",padx=(6,0))
+        body = ttk.Frame(outer)
+        body.pack(fill="both",expand=True,pady=8)
+        left = ttk.LabelFrame(body,text="Configuración",padding=10)
+        left.pack(side="left",fill="y",padx=(0,10))
+        right = ttk.LabelFrame(body,text="Plan de Shorts",padding=8)
+        right.pack(side="left",fill="both",expand=True)
 
-        outer = ttk.Frame(self.root, padding=18)
-        outer.pack(fill="both", expand=True)
-        ttk.Label(outer, text="AutoShort", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(outer, text="Cortes inteligentes con revisión antes de exportar",
-                  foreground="#64748b").pack(anchor="w", pady=(0, 12))
+        def combo(row,label,var,values):
+            ttk.Label(left,text=label).grid(row=row,column=0,sticky="w",pady=3)
+            ttk.Combobox(left,textvariable=var,values=values,state="readonly",width=13).grid(row=row,column=1,sticky="ew",padx=(8,0))
+        combo(0,"Duración (s)",self.duration,("15","30","60","90"))
+        combo(1,"Modo de corte",self.cut_mode,("fixed","scene","adaptive","highlights"))
+        combo(2,"Tolerancia (s)",self.tolerance,("3","5","8","12"))
+        combo(3,"Máx. destacados",self.highlights,("3","5","10","20","30"))
+        combo(4,"Formato",self.output_format,("vertical","original"))
+        combo(5,"Ancho vertical (px)",self.resolution,("720","1080"))
+        combo(6,"Encuadre",self.fill_mode,("crop","fit","smart"))
+        combo(7,"Efecto cada (s)",self.interval,("10","15","20","30"))
+        for row,label,var in ((8,"Espejo horizontal",self.mirror),(9,"Zoom suave",self.zoom),
+                              (10,"Glitch breve",self.glitch),(11,"Aislar voces (opcional)",self.vocals)):
+            ttk.Checkbutton(left,text=label,variable=var).grid(row=row,column=0,columnspan=2,sticky="w")
+        ttk.Label(left,text="smart y adaptive requieren\npaquetes opcionales.",foreground="#64748b").grid(row=12,column=0,columnspan=2,sticky="w",pady=(6,0))
 
-        card = ttk.Frame(outer, style="Card.TFrame", padding=14)
-        card.pack(fill="x", pady=(0, 9))
-        ttk.Label(card, text="1. Vídeo de entrada", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 7))
-        row = ttk.Frame(card, style="Card.TFrame")
-        row.pack(fill="x")
-        ttk.Entry(row, textvariable=self.video).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="Seleccionar vídeo", command=self.choose_video).pack(side="left", padx=(7, 0))
-
-        card = ttk.Frame(outer, style="Card.TFrame", padding=14)
-        card.pack(fill="x", pady=(0, 9))
-        ttk.Label(card, text="2. Cortes y formato", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 7))
-        grid = ttk.Frame(card, style="Card.TFrame")
-        grid.pack(fill="x")
-        ttk.Label(grid, text="Duración objetivo", background="white").grid(row=0, column=0, sticky="w", pady=4)
-        ttk.Combobox(grid, textvariable=self.duration, state="readonly",
-                     values=("15", "30", "60", "90"), width=9).grid(row=0, column=1, sticky="w")
-        ttk.Label(grid, text="segundos", background="white", foreground="#64748b").grid(row=0, column=2, padx=7)
-        ttk.Label(grid, text="Modo de corte", background="white").grid(row=1, column=0, sticky="w", pady=4)
-        ttk.Combobox(grid, textvariable=self.cut_mode, state="readonly",
-                     values=("fixed", "scene"), width=9).grid(row=1, column=1, sticky="w")
-        ttk.Label(grid, text="Fijo o ajustar a cambios de escena", background="white",
-                  foreground="#64748b").grid(row=1, column=2, padx=7)
-        ttk.Label(grid, text="Formato", background="white").grid(row=2, column=0, sticky="w", pady=4)
-        ttk.Combobox(grid, textvariable=self.output_format, state="readonly",
-                     values=("vertical", "original"), width=9).grid(row=2, column=1, sticky="w")
-        ttk.Label(grid, text="Resolución", background="white").grid(row=3, column=0, sticky="w", pady=4)
-        ttk.Combobox(grid, textvariable=self.resolution, state="readonly",
-                     values=("720", "1080"), width=9).grid(row=3, column=1, sticky="w")
-        ttk.Label(grid, text="Relleno vertical", background="white").grid(row=4, column=0, sticky="w", pady=4)
-        ttk.Combobox(grid, textvariable=self.fill_mode, state="readonly",
-                     values=("blur", "crop", "fit"), width=9).grid(row=4, column=1, sticky="w")
-        ttk.Label(grid, text="Fondo desenfocado / recorte / barras", background="white",
-                  foreground="#64748b").grid(row=4, column=2, padx=7)
-        ttk.Label(grid, text="Tolerancia de escena (segundos)", background="white").grid(row=5, column=0, sticky="w", pady=4)
-        ttk.Combobox(grid, textvariable=self.scene_tolerance, state="readonly",
-                     values=("3", "5", "8", "12"), width=9).grid(row=5, column=1, sticky="w")
-
-        card = ttk.Frame(outer, style="Card.TFrame", padding=14)
-        card.pack(fill="x", pady=(0, 9))
-        ttk.Label(card, text="3. Efectos visuales", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 6))
-        ttk.Checkbutton(card, text="Espejo horizontal", variable=self.mirror).pack(anchor="w", pady=1)
-        ttk.Checkbutton(card, text="Zoom", variable=self.zoom).pack(anchor="w", pady=1)
-        ttk.Checkbutton(card, text="Glitch periódico", variable=self.glitch).pack(anchor="w", pady=1)
-        row = ttk.Frame(card, style="Card.TFrame")
-        row.pack(fill="x", pady=(5, 0))
-        ttk.Label(row, text="Frecuencia:", background="white").pack(side="left")
-        ttk.Combobox(row, textvariable=self.effect_interval, state="readonly",
-                     values=("10", "15", "20", "30"), width=7).pack(side="left", padx=7)
-        ttk.Label(row, text="segundos", background="white", foreground="#64748b").pack(side="left")
-
-        card = ttk.Frame(outer, style="Card.TFrame", padding=14)
-        card.pack(fill="x", pady=(0, 9))
-        ttk.Label(card, text="4. Carpeta de destino", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 7))
-        row = ttk.Frame(card, style="Card.TFrame")
-        row.pack(fill="x")
-        ttk.Entry(row, textvariable=self.output).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="Elegir carpeta", command=self.choose_output).pack(side="left", padx=(7, 0))
+        table_frame = ttk.Frame(right)
+        table_frame.pack(fill="both",expand=True)
+        self.tree = ttk.Treeview(table_frame,columns=("num","start","end","duration"),show="headings",height=8,selectmode="browse")
+        for col,label,width in (("num","#",45),("start","Inicio",92),("end","Fin",92),("duration","Duración",85)):
+            self.tree.heading(col,text=label)
+            self.tree.column(col,width=width,anchor="center",stretch=True)
+        scroll = ttk.Scrollbar(table_frame,orient="vertical",command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(side="left",fill="both",expand=True)
+        scroll.pack(side="left",fill="y")
+        row = ttk.Frame(right)
+        row.pack(fill="x",pady=(6,0))
+        self.review_buttons = []
+        for label,fn in (("Vista previa",self.preview),("Final −1 s",lambda:self.adjust(-1)),("Final +1 s",lambda:self.adjust(1))):
+            button = ttk.Button(row,text=label,command=fn,state="disabled")
+            button.pack(side="left",padx=(0,4))
+            self.review_buttons.append(button)
 
         row = ttk.Frame(outer)
-        row.pack(fill="x", pady=5)
-        self.plan_button = ttk.Button(row, text="Analizar y revisar cortes", command=self.create_plan)
+        row.pack(fill="x",pady=(0,6))
+        self.plan_button = ttk.Button(row,text="Analizar vídeo",command=self.create_plan)
         self.plan_button.pack(side="left")
-        self.start_button = ttk.Button(row, text="Exportar Shorts", style="Accent.TButton",
-                                       command=self.export_plan, state="disabled")
-        self.start_button.pack(side="left", padx=7)
-        self.cancel_button = ttk.Button(row, text="Cancelar", command=self.cancel, state="disabled")
+        self.start_button = ttk.Button(row,text="Exportar Shorts",command=self.export,state="disabled")
+        self.start_button.pack(side="left",padx=6)
+        self.cancel_button = ttk.Button(row,text="Cancelar exportación",command=self.cancel,state="disabled")
         self.cancel_button.pack(side="left")
-        ttk.Button(row, text="Abrir salida", command=self.open_output).pack(side="right")
+        ttk.Button(row,text="Abrir salida",command=self.open_output).pack(side="right")
+        ttk.Label(outer,textvariable=self.count,style="Count.TLabel").pack(anchor="w")
+        ttk.Progressbar(outer,variable=self.progress,maximum=100).pack(fill="x",pady=5)
+        ttk.Label(outer,textvariable=self.status,wraplength=810).pack(anchor="w")
+        ttk.Label(outer,textvariable=self.detail,foreground="#64748b",wraplength=810).pack(anchor="w")
 
-        # Panel de progreso integrado en la ventana principal: no abre pestañas ni ventanas adicionales.
-        progress_card = ttk.Frame(outer, style="Card.TFrame", padding=12)
-        progress_card.pack(fill="x", pady=(9, 0))
-        stats = ttk.Frame(progress_card, style="Card.TFrame")
-        stats.pack(fill="x")
-        ttk.Label(stats, text="Progreso de generación", style="CardTitle.TLabel").pack(side="left")
-        ttk.Label(stats, textvariable=self.videos_total,
-                  background="white", font=("Segoe UI", 10, "bold")).pack(side="right", padx=(8, 0))
-        ttk.Label(progress_card, textvariable=self.videos_created,
-                  background="white", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(7, 0))
-        ttk.Progressbar(progress_card, variable=self.progress_value, maximum=100).pack(fill="x", pady=7)
-        ttk.Label(progress_card, textvariable=self.progress_text,
-                  background="white", foreground="#475569").pack(anchor="w")
-        ttk.Label(outer, textvariable=self.status, wraplength=760).pack(anchor="w", pady=(7, 0))
-        ttk.Label(outer, textvariable=self.detail, foreground="#64748b").pack(anchor="w", pady=(3, 0))
-        ttk.Label(outer, text="Todo el procesamiento es local. El audio original se conserva.",
-                  foreground="#64748b").pack(anchor="w", side="bottom", pady=(10, 0))
+    def key(self):
+        return tuple(v.get() for v in (self.video,self.duration,self.cut_mode,self.tolerance,self.highlights))
 
-    def check_tools(self):
-        if not self.ffmpeg or not self.ffprobe:
-            self.status.set("No se encontró FFmpeg y/o FFprobe. Revisa LEEME.txt.")
-        else:
-            self.status.set("FFmpeg y FFprobe detectados. Selecciona un vídeo.")
+    def invalidate(self,*_):
+        if not self.busy:
+            self.cut_plan = []
+            self.plan_key = None
+            self.refresh()
+            self.update_controls(False)
+            self.count.set("Total: —    Creados: 0    Pendientes: —")
+            self.progress.set(0)
+            self.status.set("Configuración modificada: analiza de nuevo.")
 
     def choose_video(self):
-        paths = filedialog.askopenfilenames(
-            title="Seleccionar uno o varios vídeos",
-            filetypes=[("Vídeos", "*.mp4 *.mkv *.mov *.avi *.webm *.m4v"), ("Todos", "*.*")]
-        )
-        if paths:
-            # Esta primera interfaz procesa un vídeo por plan; permite seleccionar varios
-            # en la siguiente iteración. Evitamos aparentar un lote no implementado.
-            self.video.set(paths[0])
+        value = filedialog.askopenfilename(filetypes=[("Vídeos","*.mp4 *.mkv *.mov *.avi *.webm *.m4v"),("Todos","*.*")])
+        if value:
+            self.video.set(value)
             if not self.output.get():
-                self.output.set(str(Path(paths[0]).parent / "AutoShort_Output"))
-            if len(paths) > 1:
-                messagebox.showinfo("Selección", "Por ahora se utilizará el primer vídeo seleccionado.")
+                self.output.set(str(Path(value).parent/"AutoShort_Output"))
 
     def choose_output(self):
-        path = filedialog.askdirectory()
-        if path:
-            self.output.set(path)
+        value = filedialog.askdirectory()
+        if value:
+            self.output.set(value)
 
-    def current_video(self):
-        path = Path(self.video.get().strip().strip('"'))
-        if not path.is_file() or path.suffix.lower() not in VIDEO_EXTENSIONS:
-            raise ValueError("Selecciona un archivo de vídeo compatible.")
-        if not self.ffmpeg or not self.ffprobe:
-            raise ValueError("No se encontró FFmpeg y/o FFprobe.")
-        return path
+    def settings(self):
+        return Settings(self.output_format.get(),self.resolution.get(),self.mirror.get(),self.zoom.get(),
+                        self.glitch.get(),int(self.interval.get()),self.fill_mode.get(),self.vocals.get())
+
+    def update_controls(self,busy,exporting=False):
+        self.busy = busy
+        valid = bool(self.cut_plan) and self.plan_key == self.key()
+        self.plan_button.configure(state="disabled" if busy else "normal")
+        self.start_button.configure(state="normal" if not busy and valid else "disabled")
+        for b in self.review_buttons:
+            b.configure(state="normal" if not busy and valid else "disabled")
+        self.cancel_button.configure(state="normal" if exporting else "disabled")
 
     def create_plan(self):
-        try:
-            video = self.current_video()
-            seconds = int(self.duration.get())
-            tolerance = int(self.scene_tolerance.get())
-        except Exception as exc:
-            messagebox.showerror("No se puede analizar", str(exc))
+        if self.busy:
             return
-        self.plan_button.configure(state="disabled")
-        self.start_button.configure(state="disabled")
-        self.status.set("Analizando duración y cambios de escena...")
-        self.worker = threading.Thread(target=self.plan_worker,
-                                       args=(video, seconds, self.cut_mode.get(), tolerance),
-                                       daemon=True)
-        self.worker.start()
-
-    def plan_worker(self, video, seconds, mode, tolerance):
-        try:
-            duration = probe_duration(self.ffprobe, video)
-            scenes = detect_scene_changes(self.ffmpeg, video) if mode == "scene" else []
-            plan = build_cut_plan(duration, seconds, mode, scenes, tolerance)
-            self.events.put(("plan", str(video), plan, len(scenes)))
-        except Exception as exc:
-            self.events.put(("error", str(exc)))
-
-    def show_plan(self, video, plan, scene_count):
-        self.cut_plan = plan
-        self.plan_video = video
-        self.videos_total.set(f"Vídeos por crear: {len(plan)}")
-        self.videos_created.set("Vídeos creados: 0")
-        self.progress_text.set(f"0 de {len(plan)} vídeos creados")
-        self.progress_value.set(0)
-        window = tk.Toplevel(self.root)
-        window.title("Revisar cortes de AutoShort")
-        window.geometry("570x430")
-        window.transient(self.root)
-        ttk.Label(window, text=f"Se encontraron {len(plan)} Shorts. Cambia un límite si lo necesitas.",
-                  wraplength=530).pack(anchor="w", padx=14, pady=12)
-        tree = ttk.Treeview(window, columns=("start", "end", "duration"), show="headings", height=12)
-        for col, title, width in (("start", "Inicio", 140), ("end", "Fin", 140), ("duration", "Duración", 140)):
-            tree.heading(col, text=title)
-            tree.column(col, width=width, anchor="center")
-        tree.pack(fill="both", expand=True, padx=14)
-        def fmt(v):
-            m, s = divmod(int(v), 60)
-            h, m = divmod(m, 60)
-            return f"{h:02d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
-        def refresh():
-            tree.delete(*tree.get_children())
-            for i, (a, b) in enumerate(self.cut_plan):
-                tree.insert("", "end", iid=str(i), values=(fmt(a), fmt(b), f"{b-a:.1f} s"))
-        def adjust(delta):
-            selected = tree.selection()
-            if not selected:
-                messagebox.showinfo("Revisar", "Selecciona un Short para ajustar su final.", parent=window)
-                return
-            idx = int(selected[0])
-            if idx >= len(self.cut_plan) - 1:
-                messagebox.showinfo("Revisar", "El último límite corresponde al final del vídeo.", parent=window)
-                return
-            start, end = self.cut_plan[idx]
-            next_start, next_end = self.cut_plan[idx + 1]
-            new_boundary = end + delta
-            if new_boundary <= start + 2 or new_boundary >= next_end - 2:
-                messagebox.showwarning("Límite", "El ajuste dejaría un fragmento demasiado corto.", parent=window)
-                return
-            self.cut_plan[idx] = (start, new_boundary)
-            self.cut_plan[idx + 1] = (new_boundary, next_end)
-            refresh()
-            tree.selection_set(str(idx))
-        buttons = ttk.Frame(window)
-        buttons.pack(fill="x", padx=14, pady=10)
-        ttk.Button(buttons, text="Vista previa", command=lambda: self.preview_selected(tree)).pack(side="left")
-        ttk.Button(buttons, text="Acortar 1 s", command=lambda: adjust(-1)).pack(side="left", padx=6)
-        ttk.Button(buttons, text="Alargar 1 s", command=lambda: adjust(1)).pack(side="left")
-        ttk.Button(buttons, text="Aceptar plan", command=window.destroy).pack(side="right")
-        refresh()
-        self.start_button.configure(state="normal")
-        self.status.set(f"Plan listo: {len(plan)} Shorts; {scene_count} cambios de escena detectados.")
-        self.detail.set("Revisa los límites antes de exportar.")
-
-    def preview_selected(self, tree):
-        selected = tree.selection()
-        if not selected:
-            messagebox.showinfo("Vista previa", "Selecciona primero un Short de la lista.")
+        video = Path(self.video.get().strip().strip('"'))
+        if not video.is_file() or not self.ffmpeg or not self.ffprobe:
+            messagebox.showerror("AutoShort","Selecciona un vídeo válido y comprueba FFmpeg/FFprobe.")
             return
-        index = int(selected[0])
-        start, end = self.cut_plan[index]
-        preview_dir = Path(os.getenv("TEMP", str(Path.home()))) / "AutoShort_Previews"
-        preview_dir.mkdir(parents=True, exist_ok=True)
-        preview_file = preview_dir / f"preview_short_{index + 1:03d}.mp4"
-        self.status.set(f"Preparando vista previa del Short {index + 1}...")
-        self.plan_button.configure(state="disabled")
-
-        def worker():
+        key = self.key()
+        mode,target,tolerance,limit = self.cut_mode.get(),int(self.duration.get()),int(self.tolerance.get()),int(self.highlights.get())
+        self.cut_plan = []
+        self.plan_key = None
+        self.refresh()
+        self.update_controls(True)
+        self.count.set("Total: —    Creados: 0    Pendientes: —")
+        self.progress.set(0)
+        self.status.set("Analizando vídeo; todavía no se está exportando.")
+        def work():
             try:
-                duration = min(8.0, end - start)
-                command = [
-                    self.ffmpeg, "-hide_banner", "-y", "-ss", f"{start:.3f}",
-                    "-i", str(self.plan_video), "-t", f"{duration:.3f}",
-                    "-map", "0:v:0", "-map", "0:a:0?", "-vf",
-                    "scale=480:-2:force_original_aspect_ratio=decrease",
-                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
-                    "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
-                    str(preview_file)
-                ]
-                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                result = subprocess.run(command, capture_output=True, text=True,
-                                        encoding="utf-8", errors="replace",
-                                        creationflags=flags)
-                if result.returncode:
-                    raise RuntimeError((result.stderr or "No se pudo crear la vista previa.")[-2000:])
-                self.events.put(("preview_ready", str(preview_file), index + 1))
+                info = probe_media(self.ffprobe,video)
+                scenes,levels = [],{}
+                if mode == "adaptive":
+                    scenes = adaptive_scenes(video)
+                elif mode in ("scene","highlights"):
+                    scenes,levels = analyze_signals(self.ffmpeg,video,info,mode=="highlights")
+                if mode=="highlights":
+                    plan = build_highlights(info["duration"],target,scenes,levels,limit)
+                else:
+                    plan = build_cut_plan(info["duration"],target,mode,scenes,tolerance)
+                self.events.put(("plan",key,video,info,scenes,plan))
             except Exception as exc:
-                self.events.put(("error", str(exc)))
+                self.events.put(("error",str(exc)))
+        threading.Thread(target=work,daemon=True).start()
 
-        threading.Thread(target=worker, daemon=True).start()
+    @staticmethod
+    def fmt(t):
+        minutes,seconds = divmod(t,60)
+        hours,minutes = divmod(int(minutes),60)
+        return f"{hours:02d}:{minutes:02d}:{seconds:04.1f}"
 
-    def export_plan(self):
-        if not self.cut_plan or not self.plan_video:
-            messagebox.showinfo("AutoShort", "Primero analiza y revisa los cortes.")
+    def refresh(self):
+        self.tree.delete(*self.tree.get_children())
+        for i,(a,b) in enumerate(self.cut_plan):
+            self.tree.insert("","end",iid=str(i),values=(i+1,self.fmt(a),self.fmt(b),f"{b-a:.1f} s"))
+
+    def selected(self):
+        selection = self.tree.selection()
+        if not selection:
+            messagebox.showinfo("AutoShort","Selecciona un Short de la lista.")
+            return None
+        return int(selection[0])
+
+    def adjust(self,delta):
+        if self.busy or self.plan_key != self.key():
             return
-        output = Path(self.output.get().strip()) if self.output.get().strip() else self.plan_video.parent / "AutoShort_Output"
-        output.mkdir(parents=True, exist_ok=True)
-        settings = (self.output_format.get(), self.resolution.get(), self.mirror.get(),
-                    self.zoom.get(), self.glitch.get(), int(self.effect_interval.get()), self.fill_mode.get())
-        self.start_button.configure(state="disabled")
-        self.plan_button.configure(state="disabled")
-        self.cancel_button.configure(state="normal")
-        self.progress_value.set(0)
-        self.videos_total.set(f"Vídeos por crear: {len(self.cut_plan)}")
-        self.videos_created.set("Vídeos creados: 0")
-        self.progress_text.set(f"0 de {len(self.cut_plan)} vídeos creados")
-        self.cancel_requested = False
-        self.worker = threading.Thread(target=self.export_worker,
-                                       args=(self.plan_video, output, list(self.cut_plan), settings),
-                                       daemon=True)
-        self.worker.start()
+        i = self.selected()
+        if i is None:
+            return
+        a,b = self.cut_plan[i]
+        new = b+delta
+        contiguous = self.cut_mode.get()!="highlights"
+        if contiguous and i==len(self.cut_plan)-1:
+            return
+        next_end = self.cut_plan[i+1][1] if contiguous else self.cut_plan[i+1][0] if i+1<len(self.cut_plan) else self.info["duration"]
+        if new<a+2 or new>next_end-(2 if contiguous else 0):
+            return
+        self.cut_plan[i]=(a,new)
+        if contiguous:
+            self.cut_plan[i+1]=(new,next_end)
+        self.refresh()
+        self.tree.selection_set(str(i))
 
-    def export_worker(self, video, output, plan, settings):
+    def preview(self):
+        i = self.selected()
+        if i is None or self.busy or self.plan_key != self.key():
+            return
+        a,b = self.cut_plan[i]
+        settings = self.settings()
+        video,info,scenes = self.plan_video,self.info,list(self.scenes)
+        self.update_controls(True)
+        self.status.set("Preparando vista previa de 8 segundos (audio original).")
+        def work():
+            try:
+                end = min(b,a+8)
+                preview_dir = Path(tempfile.gettempdir())/"AutoShort_Previews"
+                preview_dir.mkdir(exist_ok=True)
+                dest = preview_dir/f"preview_{os.getpid()}_{i+1}.mp4"
+                anchors = smart_anchors(video,a,end,scenes) if settings.fill_mode=="smart" and settings.output_format=="vertical" else None
+                cmd = render_command(self.ffmpeg,video,info,a,end,settings,scenes,dest,anchors)
+                run_capture(cmd)
+                self.events.put(("preview",str(dest)))
+            except Exception as exc:
+                self.events.put(("error",str(exc)))
+        threading.Thread(target=work,daemon=True).start()
+
+    def export(self):
+        if self.busy or not self.cut_plan or self.plan_key != self.key():
+            return
+        settings = self.settings()
         try:
-            output_format, resolution, mirror, zoom, glitch, interval, fill_mode = settings
-            stem = safe_stem(video)
-            for index, (start, end) in enumerate(plan):
-                if self.cancel_requested:
-                    self.events.put(("cancelled",))
-                    return
-                destination = output / f"{stem}_short_{index + 1:03d}.mp4"
-                command = [self.ffmpeg, "-hide_banner", "-y", "-ss", f"{start:.3f}",
-                           "-i", str(video), "-t", f"{end-start:.3f}",
-                           "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]
-                vf = make_video_filter(output_format, resolution, mirror, zoom, glitch, interval, fill_mode)
-                if vf:
-                    command += ["-vf", vf]
-                command += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-                            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-                            "-movflags", "+faststart", str(destination)]
-                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                           text=True, encoding="utf-8", errors="replace",
-                                           creationflags=flags)
-                self.current_process = process
-                _, stderr = process.communicate()
-                self.current_process = None
-                if self.cancel_requested:
-                    destination.unlink(missing_ok=True)
-                    self.events.put(("cancelled",))
-                    return
-                if process.returncode:
-                    destination.unlink(missing_ok=True)
-                    raise RuntimeError((stderr or "FFmpeg no pudo procesar el vídeo.")[-3000:])
-                self.events.put(("progress", (index + 1) / len(plan) * 100,
-                                 index + 1, len(plan), destination.name))
-            self.events.put(("done", str(output), len(plan)))
+            if settings.fill_mode=="smart" and settings.output_format=="vertical":
+                import cv2
+            if settings.vocals and self.info["audio"] and not audio_separator_executable():
+                raise ValueError('Para aislar voces instala: py -m pip install "audio-separator[cpu]"')
+            output = Path(self.output.get().strip() or self.plan_video.parent/"AutoShort_Output")
+            output.mkdir(parents=True,exist_ok=True)
+            self.output.set(str(output))
+        except ImportError:
+            messagebox.showerror("AutoShort","Para encuadre smart instala: py -m pip install opencv-python")
+            return
         except Exception as exc:
-            self.events.put(("error", str(exc)))
+            messagebox.showerror("AutoShort",str(exc))
+            return
+        self.cancel_requested.clear()
+        self.update_controls(True,True)
+        self.progress.set(0)
+        self.set_count(0,len(self.cut_plan))
+        self.status.set("Preparando exportación.")
+        threading.Thread(target=self.export_worker,args=(self.plan_video,output,list(self.cut_plan),self.info,list(self.scenes),settings),daemon=True).start()
+
+    def execute_export(self,command,on_progress=None):
+        if self.cancel_requested.is_set():
+            raise InterruptedError
+        with tempfile.TemporaryFile(mode="w+t",encoding="utf-8") as err:
+            with subprocess.Popen(command,stdout=subprocess.PIPE,stderr=err,text=True,
+                                  encoding="utf-8",errors="replace",creationflags=FLAGS) as proc:
+                self.current_process = proc
+                try:
+                    if self.cancel_requested.is_set():
+                        proc.terminate()
+                    for line in proc.stdout:
+                        if on_progress and line.startswith("out_time_us="):
+                            try:
+                                on_progress(int(line.split("=",1)[1])/1e6)
+                            except ValueError:
+                                pass
+                    result = proc.wait()
+                finally:
+                    self.current_process = None
+                if self.cancel_requested.is_set():
+                    raise InterruptedError
+                if result:
+                    err.seek(0)
+                    raise RuntimeError(err.read()[-3000:] or "Falló un proceso de exportación.")
+
+    def isolate(self,video,start,end,folder):
+        source = folder/"source.wav"
+        self.execute_export([self.ffmpeg,"-v","error","-y","-ss",str(start),"-i",str(video),
+                             "-t",str(end-start),"-map","0:a:0","-vn","-ac","2","-ar","44100",str(source)])
+        stemdir = folder/"stems"
+        stemdir.mkdir()
+        cache = Path.home()/".autoshort"/"models"
+        cache.mkdir(parents=True,exist_ok=True)
+        self.execute_export([audio_separator_executable(),str(source),
+                             "--model_filename","UVR-MDX-NET-Inst_HQ_3.onnx",
+                             "--model_file_dir",str(cache),"--output_dir",str(stemdir),
+                             "--output_format","WAV","--single_stem","Vocals"])
+        stems = list(stemdir.glob("*.wav"))
+        if len(stems)!=1:
+            raise RuntimeError("El separador no entregó una única pista de voz.")
+        return stems[0]
+
+    def export_worker(self,video,output,plan,info,scenes,settings):
+        try:
+            # Reuse scene analysis; fixed mode only needs it if smart was selected.
+            if settings.fill_mode=="smart" and settings.output_format=="vertical" and not scenes:
+                self.events.put(("status","Detectando escenas para el encuadre inteligente..."))
+                scenes,_=analyze_signals(self.ffmpeg,video,info)
+            for index,(a,b) in enumerate(plan):
+                if self.cancel_requested.is_set():
+                    raise InterruptedError
+                total=len(plan)
+                self.events.put(("status",f"Preparando Short {index+1} de {total}"))
+                anchors = smart_anchors(video,a,b,scenes) if settings.fill_mode=="smart" and settings.output_format=="vertical" else None
+                destination = output/f"{safe_stem(video)}_short_{index+1:03d}.mp4"
+                with tempfile.TemporaryDirectory(prefix=".autoshort-",dir=output) as folder:
+                    folder=Path(folder)
+                    temp=folder/"render.mp4"
+                    vocal=None
+                    if settings.vocals and info["audio"]:
+                        self.events.put(("status",f"Aislando voces del Short {index+1}; puede tardar."))
+                        vocal=self.isolate(video,a,b,folder)
+                    cmd=render_command(self.ffmpeg,video,info,a,b,settings,scenes,temp,anchors,vocal)
+                    self.events.put(("status",f"Exportando Short {index+1} de {total}"))
+                    self.execute_export(cmd,lambda t:self.events.put(("rendering",100*(index+max(0,min(t/(b-a),.99)))/total)))
+                    verify_output(self.ffprobe,temp,info,settings,b-a)
+                    if self.cancel_requested.is_set():
+                        raise InterruptedError
+                    os.replace(temp,destination)
+                self.events.put(("progress",index+1,total,destination.name))
+            self.events.put(("done",str(output),len(plan)))
+        except InterruptedError:
+            self.events.put(("cancelled",))
+        except Exception as exc:
+            self.events.put(("error",str(exc)))
+
+    def set_count(self,created,total):
+        self.count.set(f"Total: {total}    Creados: {created}    Pendientes: {total-created}")
 
     def cancel(self):
-        self.cancel_requested = True
-        if self.current_process and self.current_process.poll() is None:
-            self.current_process.terminate()
-        self.status.set("Cancelando...")
+        self.cancel_requested.set()
+        process=self.current_process
+        if process and process.poll() is None:
+            try:
+                process.terminate()
+            except OSError:
+                pass
+        self.status.set("Cancelando; los archivos verificados se conservarán.")
 
     def poll_events(self):
         try:
             while True:
-                event = self.events.get_nowait()
-                if event[0] == "plan":
-                    self.plan_button.configure(state="normal")
-                    _, video, plan, scene_count = event
-                    self.show_plan(video, plan, scene_count)
-                elif event[0] == "preview_ready":
-                    _, preview_path, number = event
-                    self.plan_button.configure(state="normal")
-                    self.status.set(f"Vista previa del Short {number} lista.")
-                    os.startfile(preview_path)
-                elif event[0] == "progress":
-                    _, percent, current, total, filename = event
-                    self.progress_value.set(percent)
-                    self.status.set(f"Exportando Short {current} de {total}")
-                    self.videos_created.set(f"Vídeos creados: {current}")
-                    self.progress_text.set(f"{current} de {total} vídeos creados")
-                    self.detail.set(filename)
-                elif event[0] == "done":
-                    _, folder, total = event
-                    self.progress_value.set(100)
-                    self.videos_created.set(f"Vídeos creados: {total}")
-                    self.progress_text.set(f"{total} de {total} vídeos creados · 100 %")
-                    self.status.set(f"Completado: {total} Shorts generados.")
-                    self.detail.set(folder)
-                    self.finish()
-                    messagebox.showinfo("AutoShort", f"Se generaron {total} Shorts en:\n{folder}")
-                elif event[0] == "cancelled":
-                    self.progress_text.set(f"Proceso detenido · {self.videos_created.get()}")
-                    self.status.set("Proceso cancelado. Los Shorts terminados se conservaron.")
-                    self.finish()
-                elif event[0] == "error":
-                    self.status.set("Ocurrió un error.")
-                    self.finish()
-                    messagebox.showerror("AutoShort", event[1])
+                event=self.events.get_nowait()
+                kind=event[0]
+                if kind=="plan":
+                    _,key,video,info,scenes,plan=event
+                    if key==self.key():
+                        self.plan_key,self.plan_video,self.info,self.scenes,self.cut_plan=key,video,info,scenes,plan
+                        self.refresh()
+                        self.set_count(0,len(plan))
+                        self.status.set(f"Plan listo: {len(plan)} Shorts; {len(scenes)} cambios visuales.")
+                        self.detail.set("Revisa la tabla y exporta cuando estés listo.")
+                    else:
+                        self.status.set("Configuración modificada; analiza de nuevo.")
+                    self.update_controls(False)
+                elif kind=="preview":
+                    self.update_controls(False)
+                    self.status.set("Vista previa lista.")
+                    try:
+                        os.startfile(event[1])
+                    except (AttributeError,OSError):
+                        self.detail.set(event[1])
+                elif kind=="status":
+                    self.status.set(event[1])
+                elif kind=="rendering":
+                    self.progress.set(event[1])
+                elif kind=="progress":
+                    _,n,total,name=event
+                    self.set_count(n,total)
+                    self.progress.set(n/total*100)
+                    self.detail.set(name)
+                elif kind=="done":
+                    self.progress.set(100)
+                    self.set_count(event[2],event[2])
+                    self.status.set(f"Completado: {event[2]} Shorts verificados.")
+                    self.detail.set(event[1])
+                    self.update_controls(False)
+                elif kind=="cancelled":
+                    self.status.set("Exportación cancelada; se conservaron los Shorts completados.")
+                    self.update_controls(False)
+                elif kind=="error":
+                    self.status.set("No se pudo completar la operación.")
+                    self.detail.set(event[1][-500:])
+                    self.update_controls(False)
+                    messagebox.showerror("AutoShort",event[1])
         except queue.Empty:
             pass
-        self.root.after(150, self.poll_events)
-
-    def finish(self):
-        self.start_button.configure(state="normal" if self.cut_plan else "disabled")
-        self.plan_button.configure(state="normal")
-        self.cancel_button.configure(state="disabled")
+        self.root.after(100,self.poll_events)
 
     def open_output(self):
-        path = Path(self.output.get().strip()) if self.output.get().strip() else None
-        if path and path.exists():
-            os.startfile(str(path))
+        if self.output.get() and Path(self.output.get()).is_dir():
+            os.startfile(self.output.get())
         else:
-            messagebox.showinfo("AutoShort", "La carpeta de salida todavía no existe.")
+            messagebox.showinfo("AutoShort","La carpeta de salida todavía no existe.")
 
 
 def main():
-    root = tk.Tk()
+    root=tk.Tk()
     AutoShortApp(root)
     root.mainloop()
 
 
-if __name__ == "__main__":
+if __name__=="__main__":
     main()
