@@ -143,11 +143,11 @@ def detect_audio_pauses(ffmpeg, video, duration, noise_db=-32, min_silence=0.55)
     return pauses
 
 
-def build_keep_intervals(duration, pauses, min_silence=1.0, keep_silence=0.25):
-    """Return synchronized video/audio intervals, shortening long detected silences."""
+def build_keep_intervals(duration, pauses, min_silence=1.0, keep_silence=0.25, margin=0.0):
+    """Keep synchronized A/V intervals, trimming only the middle of long acoustic silences."""
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("Duración inválida.")
-    if min_silence <= 0 or keep_silence < 0:
+    if min_silence <= 0 or keep_silence < 0 or margin < 0:
         raise ValueError("Parámetros de silencio inválidos.")
     intervals=[]
     cursor=0.0
@@ -156,10 +156,12 @@ def build_keep_intervals(duration, pauses, min_silence=1.0, keep_silence=0.25):
         end=max(0.0,min(duration,float(raw_end)))
         if end <= start or start < cursor or end-start < min_silence:
             continue
-        preserved_end=min(end,start+keep_silence)
-        if preserved_end > cursor:
-            intervals.append((cursor,preserved_end))
-        cursor=end
+        # Conserva un margen junto a cada intervención y una pausa natural.
+        leading_end=min(end,start+margin+keep_silence)
+        trailing_start=max(leading_end,end-margin)
+        if leading_end > cursor:
+            intervals.append((cursor,leading_end))
+        cursor=trailing_start
     if duration > cursor:
         intervals.append((cursor,duration))
     return [(a,b) for a,b in intervals if b-a > 0.01] or [(0.0,duration)]
@@ -505,6 +507,9 @@ class Settings:
     remove_silence: bool = True
     silence_min: float = 1.0
     silence_keep: float = 0.25
+    silence_noise_db: float = -32.0
+    silence_margin: float = 0.08
+    silence_review: bool = False
 
 
 QUALITY_PROFILES = {
@@ -528,7 +533,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
     layered = settings.visual == "Profesional"
     trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
     if trim_silence:
-        intervals=build_keep_intervals(end-start,audio_pauses,settings.silence_min,settings.silence_keep)
+        intervals=build_keep_intervals(end-start,audio_pauses,settings.silence_min,settings.silence_keep,settings.silence_margin)
         parts=[]
         for index,(a,b) in enumerate(intervals):
             parts.append("[0:{}]trim=start={:.6f}:end={:.6f},setpts=PTS-STARTPTS[v{}]".format(info.get("video_index"),a,b,index))
@@ -616,6 +621,12 @@ class AutoShortApp:
         self.progress = tk.DoubleVar()
         self.events = queue.Queue()
         self.auto_export_after_plan = False
+        self.remove_silence = tk.BooleanVar(value=True)
+        self.silence_min = tk.StringVar(value="1.0")
+        self.silence_keep = tk.StringVar(value="0.25")
+        self.silence_noise_db = tk.StringVar(value="-32")
+        self.silence_margin = tk.StringVar(value="0.08")
+        self.silence_review = tk.BooleanVar(value=False)
         self.ffmpeg = find_executable("ffmpeg")
         self.ffprobe = find_executable("ffprobe")
         self.cut_plan = []
@@ -683,6 +694,13 @@ class AutoShortApp:
         combo(controls,6,"Perfil visual",self.visual,VISUAL_PROFILES)
         combo(controls,7,"Intensidad",self.intensity,tuple(VISUAL_INTENSITIES))
         ttk.Checkbutton(controls,text="Vista previa antes/después",variable=self.compare).grid(row=8,column=0,columnspan=2,sticky="w")
+        ttk.Checkbutton(controls,text="Eliminar silencios prolongados",variable=self.remove_silence).grid(row=9,column=0,columnspan=2,sticky="w",pady=(8,2))
+        combo(controls,10,"Silencio mínimo (s)",self.silence_min,("0.6","0.8","1.0","1.5","2.0","3.0"))
+        combo(controls,11,"Pausa que se conserva (s)",self.silence_keep,("0.10","0.25","0.40","0.60","0.80"))
+        combo(controls,12,"Umbral acústico (dB)",self.silence_noise_db,("-40","-36","-32","-28","-24"))
+        combo(controls,13,"Margen de seguridad (s)",self.silence_margin,("0.00","0.05","0.08","0.12","0.20"))
+        ttk.Checkbutton(controls,text="Pedir revisión de cortes detectados antes de exportar",variable=self.silence_review).grid(row=14,column=0,columnspan=3,sticky="w")
+        ttk.Label(controls,text="Detecta silencio acústico, no voz: música o ruido continuo pueden ocultar pausas.").grid(row=15,column=0,columnspan=3,sticky="w",pady=(2,0))
         review=ttk.LabelFrame(self.advanced_frame,text="Plan y revisión de Shorts",padding=6); review.pack(fill="both",expand=True,pady=(8,0))
         table_frame=ttk.Frame(review); table_frame.pack(fill="both",expand=True)
         self.tree=ttk.Treeview(table_frame,columns=("num","start","end","duration"),show="headings",height=5,selectmode="browse")
@@ -739,7 +757,13 @@ class AutoShortApp:
                         self.glitch.get(),int(self.interval.get()),self.fill_mode.get(),self.quality.get(),
                         self.denoise.get(),self.deband.get(),self.normalize_audio.get(),
                         self.visual.get(),self.intensity.get(),self.effect_flash.get(),
-                        self.effect_hue.get(),self.effect_vignette.get(),self.effect_sharpen.get())
+                        self.effect_hue.get(),self.effect_vignette.get(),self.effect_sharpen.get(),
+                        remove_silence=self.remove_silence.get(),
+                        silence_min=float(self.silence_min.get()),
+                        silence_keep=float(self.silence_keep.get()),
+                        silence_noise_db=float(self.silence_noise_db.get()),
+                        silence_margin=float(self.silence_margin.get()),
+                        silence_review=self.silence_review.get())
 
     def update_controls(self,busy,exporting=False):
         self.busy = busy
@@ -849,7 +873,7 @@ class AutoShortApp:
                 audio_pauses = []
                 if info["audio"] and settings.remove_silence:
                     self.events.put(("status","Detectando silencios largos para la vista previa..."))
-                    all_pauses = detect_audio_pauses(self.ffmpeg,video,info["duration"],min_silence=settings.silence_min)
+                    all_pauses = detect_audio_pauses(self.ffmpeg,video,info["duration"],noise_db=settings.silence_noise_db,min_silence=settings.silence_min)
                     audio_pauses = [(max(0.0,x-a),min(end-a,y-a)) for x,y in all_pauses if y>a and x<end]
                 cmd = render_command(self.ffmpeg,video,info,a,end,settings,scenes,dest,anchors,metrics,compare,
                                      audio_pauses if info["audio"] and settings.remove_silence and not compare else None)
@@ -946,7 +970,7 @@ class AutoShortApp:
                     return
                 destination = output/f"{safe_stem(video)}_short_{index+1:03d}.mp4"
                 clip_pauses=[(max(0.0,x-a),min(b-a,y-a)) for x,y in all_pauses if y>a and x<b]
-                keep_intervals=build_keep_intervals(b-a,clip_pauses,settings.silence_min,settings.silence_keep) if info["audio"] and settings.remove_silence else [(0.0,b-a)]
+                keep_intervals=build_keep_intervals(b-a,clip_pauses,settings.silence_min,settings.silence_keep,settings.silence_margin) if info["audio"] and settings.remove_silence else [(0.0,b-a)]
                 expected_duration=kept_duration(keep_intervals)
                 if resume_allowed and destination.is_file():
                     try:
