@@ -385,6 +385,7 @@ class Settings:
 
 
 QUALITY_PROFILES = {
+    "Muy rápido": ("ultrafast", 24),
     "Rápido": ("veryfast", 22),
     "Equilibrado": ("fast", 20),
     "Profesional": ("medium", 18),
@@ -571,7 +572,7 @@ class AutoShortApp:
         self.plan_button.pack(side="left")
         self.start_button = ttk.Button(row,text="Exportar Shorts",command=self.export,state="disabled")
         self.start_button.pack(side="left",padx=6)
-        self.cancel_button = ttk.Button(row,text="Cancelar exportación",command=self.cancel,state="disabled")
+        self.cancel_button = ttk.Button(row,text="Pausar exportación",command=self.cancel,state="disabled")
         self.cancel_button.pack(side="left")
         ttk.Button(row,text="Abrir salida",command=self.open_output).pack(side="right")
         ttk.Label(outer,textvariable=self.count,style="Count.TLabel").pack(anchor="w")
@@ -735,9 +736,10 @@ class AutoShortApp:
         self.update_controls(True,True)
         self.progress.set(0)
         self.set_count(0,len(self.cut_plan))
-        self.status.set("Preparando exportación.")
+        self.status.set("Preparando exportación; se omitirán Shorts ya terminados y verificados.")
         threading.Thread(target=self.export_worker,args=(self.plan_video,output,list(self.cut_plan),self.info,list(self.scenes),settings),daemon=True).start()
-
+        return
+        # La exportación se ejecuta en segundo plano.
     def execute_export(self,command,on_progress=None):
         if self.cancel_requested.is_set():
             raise InterruptedError
@@ -765,32 +767,59 @@ class AutoShortApp:
 
     def export_worker(self,video,output,plan,info,scenes,settings):
         try:
+            manifest = output / f".{safe_stem(video)}_autoshort_session.json"
+            source_stat = video.stat()
+            session = {
+                "source": str(video.resolve()),
+                "source_size": source_stat.st_size,
+                "source_mtime_ns": source_stat.st_mtime_ns,
+                "plan": [[round(a, 6), round(b, 6)] for a, b in plan],
+                "settings": settings.__dict__,
+            }
+            if manifest.exists():
+                try:
+                    previous = json.loads(manifest.read_text(encoding="utf-8"))
+                    if previous.get("source") != session["source"] or previous.get("source_size") != session["source_size"] or previous.get("source_mtime_ns") != session["source_mtime_ns"] or previous.get("plan") != session["plan"] or previous.get("settings") != session["settings"]:
+                        self.events.put(("status", "Se detectó una sesión diferente; se comprobarán los Shorts existentes individualmente."))
+                except (OSError, ValueError):
+                    pass
+            manifest.write_text(json.dumps(session, ensure_ascii=False, indent=2), encoding="utf-8")
             # Reuse scene analysis; fixed mode only needs it if smart was selected.
             if settings.fill_mode=="smart" and settings.output_format=="vertical" and not scenes:
                 self.events.put(("status","Detectando escenas para el encuadre inteligente..."))
                 scenes,_=analyze_signals(self.ffmpeg,video,info)
+            completed = 0
             for index,(a,b) in enumerate(plan):
                 if self.cancel_requested.is_set():
                     raise InterruptedError
                 total=len(plan)
+                destination = output/f"{safe_stem(video)}_short_{index+1:03d}.mp4"
+                if destination.is_file():
+                    try:
+                        verify_output(self.ffprobe,destination,info,settings,b-a)
+                        completed += 1
+                        self.events.put(("progress",completed,total,destination.name))
+                        continue
+                    except Exception:
+                        destination.unlink(missing_ok=True)
                 self.events.put(("status",f"Preparando Short {index+1} de {total}"))
                 anchors = smart_anchors(video,a,b,scenes) if settings.fill_mode=="smart" and settings.output_format=="vertical" else None
-                destination = output/f"{safe_stem(video)}_short_{index+1:03d}.mp4"
-                with tempfile.TemporaryDirectory(prefix=".autoshort-",dir=output) as folder:
-                    folder=Path(folder)
-                    temp=folder/"render.mp4"
+                # Escribimos un .partial junto al destino y solo lo renombramos
+                # cuando FFmpeg termina y FFprobe valida el archivo.
+                temp = output / (destination.stem + ".partial.mp4")
                     metrics = None
                     if settings.visual == "Adaptativo":
                         self.events.put(("status",f"Analizando calidad visual: Short {index+1} de {total}"))
                         metrics = analyze_visual(self.ffmpeg,video,info,a,b,self.cancel_requested.is_set)
                     cmd=render_command(self.ffmpeg,video,info,a,b,settings,scenes,temp,anchors,metrics)
                     self.events.put(("status",f"Exportando Short {index+1} de {total}"))
-                    self.execute_export(cmd,lambda t:self.events.put(("rendering",100*(index+max(0,min(t/(b-a),.99)))/total)))
+                    self.execute_export(cmd,lambda t:self.events.put(("rendering",100*(completed+max(0,min(t/(b-a),.99)))/total)))
                     verify_output(self.ffprobe,temp,info,settings,b-a)
                     if self.cancel_requested.is_set():
                         raise InterruptedError
                     os.replace(temp,destination)
-                self.events.put(("progress",index+1,total,destination.name))
+                completed += 1
+                self.events.put(("progress",completed,total,destination.name))
             self.events.put(("done",str(output),len(plan)))
         except InterruptedError:
             self.events.put(("cancelled",))
