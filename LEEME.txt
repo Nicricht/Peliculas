@@ -34,8 +34,10 @@ y ffprobe -version.
 7. Pulsa Analizar vídeo. Revisa la tabla en la ventana principal.
    Puedes ajustar el límite final de un Short un segundo y previsualizar
    sus primeros ocho segundos en el reproductor de Windows.
-   La vista previa usa los efectos y el encuadre seleccionados, pero conserva
-   el audio original y su duración puede impedir que aparezcan ciertos efectos.
+   La vista previa usa los efectos, encuadre, mejora visual y audio seleccionados.
+   Marca "Vista previa: antes | después" para comparar el mismo encuadre y
+   los mismos efectos con y sin mejora visual (izquierda/derecha).
+   Su duración puede impedir que aparezcan ciertos efectos.
 8. Pulsa Exportar Shorts. El contador muestra total, creados y pendientes.
    Solo se cuentan los archivos después de verificarlos con FFprobe.
    La barra también avanza durante la codificación de cada vídeo.
@@ -62,10 +64,34 @@ Equilibrado (fast/CRF 20), Profesional (medium/CRF 18) y Máxima calidad
 (slow/CRF 16). CRF menor significa menos compresión y archivos mayores;
 los presets lentos consumen más tiempo de CPU, no añaden detalle al original.
 
-El escalado usa Lanczos. Se aplica corrección moderada de contraste/saturación
-y nitidez suave. Se pueden activar opcionalmente hqdn3d para reducir ruido
-y deband para reducir bandas de color; ambos aumentan el tiempo de exportación
-y pueden borrar detalle si se aplican a material limpio. La normalización
+El escalado usa Lanczos. La mejora visual se elige en la ventana principal:
+- Adaptativo (predeterminado): examina tres fotogramas distribuidos en cada
+  Short a resolución nativa, mediante blockdetect, blurdetect y signalstats.
+  Aplica deblock débil ante puntuación de bloques alta; ajusta el contraste
+  moderadamente si el rango tonal es estrecho y sin extremos; usa CAS sobre
+  luminancia para nitidez adaptativa. Los umbrales son heurísticos iniciales,
+  no diagnósticos infalibles; si no hay suficientes muestras, usa CAS suave.
+- Natural: corrección discreta de contraste y color y CAS.
+- Cinematográfico: curva tonal suave, contraste, color y CAS.
+- Dinámico: contraste y saturación más elevados, CAS moderado.
+- Restauración: deblock, hqdn3d suave (prioriza crominancia), deband y CAS.
+- Sin mejora: desactiva todos los filtros de restauración/color/nitidez;
+  conserva el encuadre, espejo y efectos dinámicos seleccionados.
+
+Intensidad: Suave, Moderada o Alta. Reducir ruido y Eliminar bandas son
+opciones manuales en los perfiles activos (Restauración ya las incluye).
+No se intenta detectar automáticamente ruido o banding porque las métricas
+anteriores no los identifican de manera fiable. La cadena restaura antes
+del escalado y aplica el acabado al final; no agrega blur decorativo ni IA.
+Las correcciones pueden afectar grano intencional, colores o detalles:
+revisa la comparación de 8 segundos antes de exportar. Los vídeos HDR
+identificados por PQ/HLG omiten estos filtros SDR; no se añade tone mapping
+y la exportación HDR fiel no está garantizada. El modo Adaptativo implica
+tres búsquedas de fotogramas por fragmento, no una nueva codificación.
+Durante el muestreo, cancelar puede esperar hasta que termine una búsqueda
+(20 segundos de límite por búsqueda).
+
+La normalización
 EBU R128 (-16 LUFS, true peak -1.5 dB) es opcional y afecta a la mezcla de
 audio completa, no separa voces de música. La resolución vertical se elige
 manualmente (720 o 1080); escalar 720 a 1080 no recupera detalle perdido.
@@ -74,7 +100,7 @@ Los archivos temporales
 se eliminan tras cada render. Se comprueban dimensiones, duración y presencia
 de audio antes de reemplazar el MP4 final; esto no sustituye la revisión visual.
 Los archivos existentes del mismo nombre se reemplazan tras una exportación válida.
-Se conserva la primera pista de audio, salvo que se active aislamiento.
+Se conserva la primera pista de audio.
 No se utilizan modelos neuronales, IA generativa, APIs ni servicios externos. No se descargan vídeos ni música, no se crean subtítulos ni se publica en redes. La pista de audio original se conserva sin separar voces e instrumentos.
 No se elimina automáticamente cada pausa ni se interpreta el diálogo.
 
@@ -95,12 +121,20 @@ No se elimina automáticamente cada pausa ni se interpreta el diálogo.
 - FFmpeg (LGPL/GPL según compilación): motor externo de vídeo y audio.
   https://github.com/FFmpeg/FFmpeg
 
+- HandBrake, JET Encoding Guide y CAS: referencias de flujo de restauración;
+  implementación propia mediante filtros FFmpeg, sin dependencias nuevas.
+  https://github.com/HandBrake/HandBrake
+  https://jaded-encoding-thaumaturgy.github.io/JET-guide/qtgmc/filtering/general/order/
+  https://github.com/GPUOpen-Effects/FidelityFX-CAS
+  https://ffmpeg.org/ffmpeg-filters.html
+
 ## Pruebas
 
     py -m unittest -v test_autoshort
 
 Verifica planificación, puntuación, cadencia y exportaciones sintéticas con
-FFmpeg, incluyendo vídeo sin audio. No requiere los paquetes opcionales.
+FFmpeg, incluyendo vídeo sin audio, seis perfiles visuales, análisis por
+muestreo y vista previa comparativa. No requiere los paquetes opcionales.
 
 
 ## Política de procesamiento
