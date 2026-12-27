@@ -67,6 +67,19 @@ class SilenceRemovalTests(unittest.TestCase):
         kept=main.build_keep_intervals(10,[(2,2.7)],1.0,.25)
         self.assertEqual(kept,[(0.0,10.0)])
 
+    def test_safety_margin_is_preserved_on_both_sides(self):
+        kept=main.build_keep_intervals(10,[(2,5)],1.0,.25,.10)
+        self.assertEqual(kept,[(0.0,2.35),(4.9,10.0)])
+
+    def test_background_audio_threshold_is_configurable(self):
+        with patch.object(main.subprocess, "Popen") as popen:
+            process=popen.return_value.__enter__.return_value
+            process.stderr=[]
+            process.wait.return_value=0
+            main.detect_audio_pauses("ffmpeg","video.mp4",12,noise_db=-28,min_silence=1.5)
+            command=popen.call_args.args[0]
+            self.assertIn("silencedetect=noise=-28dB:d=1.5",command)
+
     def test_multiple_long_silences_keep_video_audio_alignment(self):
         kept=main.build_keep_intervals(20,[(2,4),(8,11)],1.0,.25)
         self.assertEqual(kept,[(0.0,2.25),(4.0,8.25),(11.0,20.0)])
@@ -74,7 +87,7 @@ class SilenceRemovalTests(unittest.TestCase):
 
     def test_render_command_trims_video_and_audio_together(self):
         info={"video_index":0,"width":320,"height":180,"fps":"12","audio":True,"color_transfer":None}
-        settings=main.Settings("original","720",False,False,False,5,"crop")
+        settings=main.Settings("original","720",False,False,False,5,"crop",silence_margin=0)
         command=main.render_command("ffmpeg","input.mp4",info,0,10,settings,[],"output.mp4",audio_pauses=[(2,5)])
         graph=command[command.index("-filter_complex")+1]
         self.assertIn("trim=start=0.000000:end=2.250000",graph)
