@@ -188,19 +188,19 @@ def kept_duration(intervals):
     return sum(end-start for start,end in intervals)
 
 def build_dialogue_cut_plan(duration, target_seconds, pauses, tolerance=15,
-                            min_segment=8):
+                            min_segment=8, min_pause=1.0):
     """Cut only inside detected pauses; prefer target duration but never force a speech cut.
     If no safe pause exists, keep the remaining dialogue together.
     """
     if not math.isfinite(duration) or duration <= 0 or target_seconds <= 0:
         raise ValueError("Duración inválida.")
-    if tolerance < 0 or min_segment <= 0:
-        raise ValueError("Tolerancia o duración mínima inválida.")
+    if tolerance < 0 or min_segment <= 0 or min_pause <= 0:
+        raise ValueError("Tolerancia, duración mínima o pausa mínima inválida.")
     valid = sorted(
         (max(0.0, float(a)), min(duration, float(b)))
         for a, b in pauses
         if math.isfinite(float(a)) and math.isfinite(float(b))
-        and b > a and b-a >= 0.55
+        and b > a and b-a >= min_pause
     )
     bounds = [0.0]
     cursor = 0.0
