@@ -212,3 +212,16 @@ AutoShort inicia ahora con esta configuración para reducir el tiempo de exporta
 - Audio: sin normalización adicional.
 
 La codificación ultrafast reduce el tiempo de CPU, pero puede producir archivos mayores y una compresión menos eficiente. La velocidad real depende del vídeo, filtros, CPU y resolución. Los efectos temporales añaden procesamiento; se recomienda mantener desactivados los filtros de restauración que no se necesiten.
+
+
+### Flujo simplificado de un clic
+
+La pantalla principal ahora prioriza el flujo habitual:
+1. Seleccionar un vídeo.
+2. Elegir duración del Short, formato y resolución.
+3. Pulsar **GENERAR SHORTS**. AutoShort analiza y comienza la exportación automáticamente.
+4. Usar Pausar o Cancelar durante la exportación. Los Shorts ya terminados y verificados se conservan.
+
+Los valores predeterminados priorizan rapidez: cortes fijos (sin análisis de escenas), H.264 `ultrafast`, 720p vertical, intervalo de efectos de 3 segundos y efectos creativos activados. Las opciones avanzadas conservan el modo de corte por escenas/destacados, encuadre, perfiles de calidad, efectos individuales, restauración y revisión manual.
+
+Los efectos son tratamientos creativos para contenido propio o autorizado; no evitan reclamaciones ni detección de copyright. La exportación con filtros de imagen debe volver a codificar el vídeo, por lo que el tiempo depende de la duración, resolución, CPU y efectos activados.
