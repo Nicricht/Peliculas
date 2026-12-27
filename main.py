@@ -475,7 +475,7 @@ class AutoShortApp:
         self.duration = tk.StringVar(value="60")
         self.resolution = tk.StringVar(value="720")
         self.output_format = tk.StringVar(value="vertical")
-        self.cut_mode = tk.StringVar(value="scene")
+        self.cut_mode = tk.StringVar(value="fixed")
         self.tolerance = tk.StringVar(value="8")
         self.highlights = tk.StringVar(value="10")
         self.fill_mode = tk.StringVar(value="crop")
@@ -499,6 +499,7 @@ class AutoShortApp:
         self.count = tk.StringVar(value="Total: —    Creados: 0    Pendientes: —")
         self.progress = tk.DoubleVar()
         self.events = queue.Queue()
+        self.auto_export_after_plan = False
         self.ffmpeg = find_executable("ffmpeg")
         self.ffprobe = find_executable("ffprobe")
         self.cut_plan = []
@@ -518,143 +519,79 @@ class AutoShortApp:
 
     def build_ui(self):
         style = ttk.Style()
-        if "clam" in style.theme_names():
-            style.theme_use("clam")
+        if "clam" in style.theme_names(): style.theme_use("clam")
         style.configure("TFrame", background="#f4f6f8")
         style.configure("TLabel", background="#f4f6f8", foreground="#172033", font=("Segoe UI",10))
         style.configure("Title.TLabel", font=("Segoe UI",23,"bold"))
         style.configure("Count.TLabel", font=("Segoe UI",13,"bold"))
-        style.configure("TButton", padding=(8,5))
-        outer = ttk.Frame(self.root,padding=14)
-        outer.pack(fill="both",expand=True)
+        style.configure("Primary.TButton", font=("Segoe UI",11,"bold"), padding=(14,9))
+        outer=ttk.Frame(self.root,padding=14); outer.pack(fill="both",expand=True)
         ttk.Label(outer,text="AutoShort",style="Title.TLabel").pack(anchor="w")
+        ttk.Label(outer,text="Convierte un vídeo en Shorts con un solo clic.").pack(anchor="w",pady=(0,10))
         for label,var,fn in (("Vídeo",self.video,self.choose_video),("Destino",self.output,self.choose_output)):
-            row = ttk.Frame(outer)
-            row.pack(fill="x",pady=3)
+            row=ttk.Frame(outer); row.pack(fill="x",pady=3)
             ttk.Label(row,text=label,width=9).pack(side="left")
             ttk.Entry(row,textvariable=var).pack(side="left",fill="x",expand=True)
             ttk.Button(row,text="Examinar",command=fn).pack(side="left",padx=(6,0))
-        body = ttk.Frame(outer)
-        body.pack(fill="both",expand=True,pady=8)
-        left_panel = ttk.LabelFrame(body,text="Configuración",padding=6)
-        left_panel.pack(side="left",fill="y",padx=(0,10))
-        left_panel.configure(width=330)
-        left_panel.pack_propagate(False)
-
-        # Panel desplazable: evita que las opciones inferiores queden fuera de pantalla.
-        left_canvas = tk.Canvas(left_panel,highlightthickness=0,borderwidth=0)
-        left_scroll = ttk.Scrollbar(left_panel,orient="vertical",command=left_canvas.yview)
-        left_canvas.configure(yscrollcommand=left_scroll.set)
-        left_scroll.pack(side="right",fill="y")
-        left_canvas.pack(side="left",fill="both",expand=True)
-        left = ttk.Frame(left_canvas)
-        left_window = left_canvas.create_window((0,0),window=left,anchor="nw")
-
-        def update_left_scroll(_event=None):
-            left_canvas.configure(scrollregion=left_canvas.bbox("all"))
-            left_canvas.itemconfigure(left_window,width=left_canvas.winfo_width())
-
-        left.bind("<Configure>",update_left_scroll)
-        left_canvas.bind("<Configure>",update_left_scroll)
-
-        def scroll_left(event):
-            if getattr(event,"delta",0):
-                left_canvas.yview_scroll(int(-event.delta/120),"units")
-            elif getattr(event,"num",None)==4:
-                left_canvas.yview_scroll(-3,"units")
-            elif getattr(event,"num",None)==5:
-                left_canvas.yview_scroll(3,"units")
-            return "break"
-
-        left_canvas.bind("<MouseWheel>",scroll_left)
-        left_canvas.bind("<Button-4>",scroll_left)
-        left_canvas.bind("<Button-5>",scroll_left)
-        left.bind("<MouseWheel>",scroll_left)
-        left.bind("<Button-4>",scroll_left)
-        left.bind("<Button-5>",scroll_left)
-
-        # Enlaza la rueda también cuando el puntero está sobre un selector o checkbox.
-        def enable_left_wheel(_event=None):
-            left_canvas.bind_all("<MouseWheel>",scroll_left)
-            left_canvas.bind_all("<Button-4>",scroll_left)
-            left_canvas.bind_all("<Button-5>",scroll_left)
-
-        def disable_left_wheel(_event=None):
-            left_canvas.unbind_all("<MouseWheel>")
-            left_canvas.unbind_all("<Button-4>")
-            left_canvas.unbind_all("<Button-5>")
-
-        left_canvas.bind("<Enter>",enable_left_wheel)
-        left_canvas.bind("<Leave>",disable_left_wheel)
-
-        right = ttk.LabelFrame(body,text="Plan de Shorts",padding=8)
-        right.pack(side="left",fill="both",expand=True)
-
-        def combo(row,label,var,values):
-            ttk.Label(left,text=label).grid(row=row,column=0,sticky="w",pady=3)
-            ttk.Combobox(left,textvariable=var,values=values,state="readonly",width=13).grid(row=row,column=1,sticky="ew",padx=(8,0))
-        combo(0,"Duración (s)",self.duration,("15","30","60","90"))
-        combo(1,"Modo de corte",self.cut_mode,("fixed","scene","adaptive","highlights"))
-        combo(2,"Tolerancia (s)",self.tolerance,("3","5","8","12"))
-        combo(3,"Máx. destacados",self.highlights,("3","5","10","20","30"))
-        combo(4,"Formato",self.output_format,("vertical","original"))
-        combo(5,"Ancho vertical (px)",self.resolution,("720","1080"))
-        combo(6,"Encuadre",self.fill_mode,("crop","fit","smart"))
-        combo(7,"Efecto cada (s)",self.interval,("3","5","10","15","20","30"))
-        combo(8,"Calidad",self.quality,tuple(QUALITY_PROFILES))
-        for row,label,var in ((9,"Espejo horizontal",self.mirror),(10,"Zoom suave",self.zoom),
-                              (11,"Glitch cromático",self.glitch),(12,"Flash de luz",self.effect_flash),
-                              (13,"Cambio de tono",self.effect_hue),(14,"Viñeta dinámica",self.effect_vignette),
-                              (15,"Enfoque pulsado",self.effect_sharpen),(16,"Reducir ruido",self.denoise),
-                              (17,"Eliminar bandas",self.deband),(18,"Normalizar audio",self.normalize_audio)):
-            ttk.Checkbutton(left,text=label,variable=var).grid(row=row,column=0,columnspan=2,sticky="w")
-        ttk.Label(left,text="Los efectos visuales se activan en cada intervalo.\nRuido y deband aumentan el tiempo de exportación.",foreground="#64748b").grid(row=19,column=0,columnspan=2,sticky="w",pady=(6,0))
-
-        table_frame = ttk.Frame(right)
-        table_frame.pack(fill="both",expand=True)
-        self.tree = ttk.Treeview(table_frame,columns=("num","start","end","duration"),show="headings",height=8,selectmode="browse")
-        for col,label,width in (("num","#",45),("start","Inicio",92),("end","Fin",92),("duration","Duración",85)):
-            self.tree.heading(col,text=label)
-            self.tree.column(col,width=width,anchor="center",stretch=True)
-        scroll = ttk.Scrollbar(table_frame,orient="vertical",command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.pack(side="left",fill="both",expand=True)
-        scroll.pack(side="left",fill="y")
-        row = ttk.Frame(right)
-        row.pack(fill="x",pady=(6,0))
-        self.review_buttons = []
-        for label,fn in (("Vista previa",self.preview),("Final −1 s",lambda:self.adjust(-1)),("Final +1 s",lambda:self.adjust(1))):
-            button = ttk.Button(row,text=label,command=fn,state="disabled")
-            button.pack(side="left",padx=(0,4))
-            self.review_buttons.append(button)
-
-        visual_box = ttk.LabelFrame(right,text="Mejora visual (sin IA)",padding=6)
-        visual_box.pack(fill="x",pady=(8,0))
-        ttk.Label(visual_box,text="Perfil").grid(row=0,column=0,sticky="w")
-        ttk.Combobox(visual_box,textvariable=self.visual,values=VISUAL_PROFILES,
-                     state="readonly",width=17).grid(row=0,column=1,sticky="ew",padx=4)
-        ttk.Label(visual_box,text="Intensidad").grid(row=1,column=0,sticky="w")
-        ttk.Combobox(visual_box,textvariable=self.intensity,values=tuple(VISUAL_INTENSITIES),
-                     state="readonly",width=17).grid(row=1,column=1,sticky="ew",padx=4)
-        ttk.Checkbutton(visual_box,text="Vista previa: antes | después",
-                        variable=self.compare).grid(row=2,column=0,columnspan=2,sticky="w")
-        visual_box.columnconfigure(1,weight=1)
-
-        row = ttk.Frame(outer)
-        row.pack(fill="x",pady=(0,6))
-        self.plan_button = ttk.Button(row,text="Analizar vídeo",command=self.create_plan)
-        self.plan_button.pack(side="left")
-        self.start_button = ttk.Button(row,text="Exportar Shorts",command=self.export,state="disabled")
-        self.start_button.pack(side="left",padx=6)
-        self.pause_button = ttk.Button(row,text="Pausar",command=self.pause,state="disabled")
-        self.pause_button.pack(side="left")
-        self.cancel_button = ttk.Button(row,text="Cancelar",command=self.cancel,state="disabled")
-        self.cancel_button.pack(side="left",padx=6)
+        quick=ttk.LabelFrame(outer,text="Configuración rápida",padding=10); quick.pack(fill="x",pady=9)
+        ttk.Label(quick,text="Duración de cada Short").grid(row=0,column=0,sticky="w")
+        ttk.Combobox(quick,textvariable=self.duration,values=("15","30","60","90"),state="readonly",width=8).grid(row=0,column=1,sticky="w",padx=8)
+        ttk.Label(quick,text="Formato").grid(row=0,column=2,sticky="w",padx=(18,0))
+        ttk.Combobox(quick,textvariable=self.output_format,values=("vertical","original"),state="readonly",width=12).grid(row=0,column=3,sticky="w",padx=8)
+        ttk.Label(quick,text="Resolución vertical").grid(row=0,column=4,sticky="w",padx=(18,0))
+        ttk.Combobox(quick,textvariable=self.resolution,values=("720","1080"),state="readonly",width=8).grid(row=0,column=5,sticky="w",padx=8)
+        row=ttk.Frame(outer); row.pack(fill="x",pady=(2,8))
+        self.generate_button=ttk.Button(row,text="GENERAR SHORTS",style="Primary.TButton",command=self.generate); self.generate_button.pack(side="left")
+        self.pause_button=ttk.Button(row,text="Pausar",command=self.pause,state="disabled"); self.pause_button.pack(side="left",padx=6)
+        self.cancel_button=ttk.Button(row,text="Cancelar",command=self.cancel,state="disabled"); self.cancel_button.pack(side="left")
         ttk.Button(row,text="Abrir salida",command=self.open_output).pack(side="right")
-        ttk.Label(outer,textvariable=self.count,style="Count.TLabel").pack(anchor="w")
+        ttk.Label(outer,textvariable=self.count,style="Count.TLabel").pack(anchor="w",pady=(4,0))
         ttk.Progressbar(outer,variable=self.progress,maximum=100).pack(fill="x",pady=5)
-        ttk.Label(outer,textvariable=self.status,wraplength=810).pack(anchor="w")
-        ttk.Label(outer,textvariable=self.detail,foreground="#64748b",wraplength=810).pack(anchor="w")
+        ttk.Label(outer,textvariable=self.status,wraplength=900).pack(anchor="w")
+        ttk.Label(outer,textvariable=self.detail,foreground="#64748b",wraplength=900).pack(anchor="w")
+        self.advanced_visible=False
+        self.advanced_toggle=ttk.Button(outer,text="Mostrar opciones avanzadas",command=self.toggle_advanced); self.advanced_toggle.pack(anchor="w",pady=(10,3))
+        self.advanced_frame=ttk.LabelFrame(outer,text="Opciones avanzadas",padding=8)
+        controls=ttk.Frame(self.advanced_frame); controls.pack(fill="x")
+        def combo(parent,row,label,var,values):
+            ttk.Label(parent,text=label).grid(row=row,column=0,sticky="w",pady=3)
+            ttk.Combobox(parent,textvariable=var,values=values,state="readonly",width=15).grid(row=row,column=1,sticky="w",padx=8)
+        combo(controls,0,"Modo de corte",self.cut_mode,("fixed","scene","adaptive","highlights"))
+        combo(controls,1,"Tolerancia (s)",self.tolerance,("3","5","8","12"))
+        combo(controls,2,"Máx. destacados",self.highlights,("3","5","10","20","30"))
+        combo(controls,3,"Encuadre",self.fill_mode,("crop","fit","smart"))
+        combo(controls,4,"Efecto cada (s)",self.interval,("3","5","10","15","20","30"))
+        combo(controls,5,"Calidad",self.quality,tuple(QUALITY_PROFILES))
+        for row,label,var in ((0,"Zoom suave",self.zoom),(1,"Glitch cromático",self.glitch),(2,"Flash de luz",self.effect_flash),(3,"Cambio de tono",self.effect_hue),(4,"Viñeta dinámica",self.effect_vignette),(5,"Enfoque pulsado",self.effect_sharpen),(6,"Espejo horizontal",self.mirror),(7,"Reducir ruido",self.denoise),(8,"Eliminar bandas",self.deband),(9,"Normalizar audio",self.normalize_audio)):
+            ttk.Checkbutton(controls,text=label,variable=var).grid(row=row,column=2,sticky="w",padx=12)
+        combo(controls,6,"Perfil visual",self.visual,VISUAL_PROFILES)
+        combo(controls,7,"Intensidad",self.intensity,tuple(VISUAL_INTENSITIES))
+        ttk.Checkbutton(controls,text="Vista previa antes/después",variable=self.compare).grid(row=8,column=0,columnspan=2,sticky="w")
+        review=ttk.LabelFrame(self.advanced_frame,text="Plan y revisión de Shorts",padding=6); review.pack(fill="both",expand=True,pady=(8,0))
+        table_frame=ttk.Frame(review); table_frame.pack(fill="both",expand=True)
+        self.tree=ttk.Treeview(table_frame,columns=("num","start","end","duration"),show="headings",height=5,selectmode="browse")
+        for col,label,width in (("num","#",45),("start","Inicio",92),("end","Fin",92),("duration","Duración",85)):
+            self.tree.heading(col,text=label); self.tree.column(col,width=width,anchor="center",stretch=True)
+        scroll=ttk.Scrollbar(table_frame,orient="vertical",command=self.tree.yview); self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(side="left",fill="both",expand=True); scroll.pack(side="right",fill="y")
+        review_row=ttk.Frame(review); review_row.pack(fill="x",pady=(5,0)); self.review_buttons=[]
+        for label,fn in (("Vista previa",self.preview),("Final −1 s",lambda:self.adjust(-1)),("Final +1 s",lambda:self.adjust(1))):
+            b=ttk.Button(review_row,text=label,command=fn,state="disabled"); b.pack(side="left",padx=(0,5)); self.review_buttons.append(b)
+
+    def toggle_advanced(self):
+        if self.advanced_visible:
+            self.advanced_frame.pack_forget(); self.advanced_toggle.configure(text="Mostrar opciones avanzadas")
+        else:
+            self.advanced_frame.pack(fill="both",expand=True,pady=(0,6)); self.advanced_toggle.configure(text="Ocultar opciones avanzadas")
+        self.advanced_visible=not self.advanced_visible
+
+    def generate(self):
+        if self.busy: return
+        if not self.video.get().strip(): self.choose_video()
+        if not self.video.get().strip(): return
+        if not self.output.get().strip(): self.output.set(str(Path(self.video.get().strip().strip(chr(34))).parent/"AutoShort_Output"))
+        self.auto_export_after_plan=True
+        self.create_plan()
 
     def key(self):
         return tuple(v.get() for v in (self.video,self.duration,self.cut_mode,self.tolerance,self.highlights))
@@ -963,8 +900,11 @@ class AutoShortApp:
                         self.plan_key,self.plan_video,self.info,self.scenes,self.cut_plan=key,video,info,scenes,plan
                         self.refresh()
                         self.set_count(0,len(plan))
-                        self.status.set(f"Plan listo: {len(plan)} Shorts; {len(scenes)} cambios visuales.")
-                        self.detail.set("Revisa la tabla y exporta cuando estés listo.")
+                        self.status.set(f"Plan listo: {len(plan)} Shorts; iniciando exportación automática.")
+                        self.detail.set("Cortes fijos y efectos predeterminados activados.")
+                        if self.auto_export_after_plan:
+                            self.auto_export_after_plan=False
+                            self.root.after(150,self.export)
                     else:
                         self.status.set("Configuración modificada; analiza de nuevo.")
                     self.update_controls(False)
