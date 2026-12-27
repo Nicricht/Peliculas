@@ -230,12 +230,13 @@ def effect_times(start, end, interval, scenes):
 
 
 def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
-                      interval, fill_mode, start, end, scenes, anchors=None):
+                      interval, fill_mode, start, end, scenes, anchors=None,
+                      denoise=False, deband=False, color=True):
     w,h = dimensions(info, output_format, resolution)
     filters = ["setpts=PTS-STARTPTS"]
     if output_format == "vertical":
         if fill_mode == "fit":
-            filters += [f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2",
+            filters += [f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos",
                         f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black"]
         else:
             center = ".5"
@@ -243,10 +244,10 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
                 center = f"{anchors[-1][1]:.5f}"
                 for (t,x),(next_t,_) in reversed(list(zip(anchors,anchors[1:]))):
                     center = f"if(lt(t,{next_t:.4f}),{x:.5f},{center})"
-            filters += [f"scale={w}:{h}:force_original_aspect_ratio=increase:force_divisible_by=2",
+            filters += [f"scale={w}:{h}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos",
                         f"crop={w}:{h}:x='max(0,min(iw-ow,iw*({center})-ow/2))':y=(ih-oh)/2"]
     else:
-        filters.append(f"scale={w}:{h}")
+        filters.append(f"scale={w}:{h}:flags=lanczos")
     filters.append("setsar=1")
     if mirror:
         filters.append("hflip")
@@ -260,7 +261,14 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
     if glitch and gtimes:
         enable = "+".join(f"between(t,{t:.4f},{t+.10:.4f})" for t in gtimes)
         filters.append(f"rgbashift=rh=3:bh=-3:enable='{enable}'")
-    filters += ["eq=contrast=1.025:saturation=1.035", "unsharp=5:5:0.25:3:3:0"]
+    if color:
+        filters.append("eq=contrast=1.025:saturation=1.035")
+    if denoise:
+        filters.append("hqdn3d=1.5:1.5:6:6")
+    if deband:
+        filters.append("deband=1thr=0.02:2thr=0.02:3thr=0.02:4thr=0.02")
+    # Nitidez suave: evita halos y respeta el detalle original.
+    filters.append("unsharp=5:5:0.30:3:3:0")
     return ",".join(filters)
 
 
@@ -273,18 +281,33 @@ class Settings:
     glitch: bool
     interval: int
     fill_mode: str
+    quality: str
+    denoise: bool
+    deband: bool
+    normalize_audio: bool
+
+
+QUALITY_PROFILES = {
+    "Rápido": ("veryfast", 22),
+    "Equilibrado": ("fast", 20),
+    "Profesional": ("medium", 18),
+    "Máxima calidad": ("slow", 16),
+}
 
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
                    anchors=None):
     vf = make_video_filter(info, settings.output_format, settings.resolution, settings.mirror,
                            settings.zoom, settings.glitch, settings.interval, settings.fill_mode,
-                           start, end, scenes, anchors)
+                           start, end, scenes, anchors,
+                           settings.denoise, settings.deband, True)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-i",str(video)]
     command += ["-t",f"{end-start:.6f}","-map",f"0:{info['video_index']}",
                 "-map","0:a:0?","-sn","-dn",
-                "-filter_threads","2","-vf",vf,"-c:v","libx264","-preset","veryfast",
-                "-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k",
+                "-filter_threads","2","-vf",vf,"-c:v","libx264",
+                "-preset",QUALITY_PROFILES[settings.quality][0],
+                "-crf",str(QUALITY_PROFILES[settings.quality][1]),
+                "-pix_fmt","yuv420p","-c:a","aac","-b:a","192k",
                 "-movflags","+faststart","-progress","pipe:1",str(destination)]
     return command
 
@@ -318,6 +341,10 @@ class AutoShortApp:
         self.zoom = tk.BooleanVar(value=True)
         self.glitch = tk.BooleanVar(value=False)
         self.interval = tk.StringVar(value="15")
+        self.quality = tk.StringVar(value="Equilibrado")
+        self.denoise = tk.BooleanVar(value=False)
+        self.deband = tk.BooleanVar(value=False)
+        self.normalize_audio = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value="Selecciona un vídeo.")
         self.detail = tk.StringVar()
         self.count = tk.StringVar(value="Total: —    Creados: 0    Pendientes: —")
@@ -375,10 +402,12 @@ class AutoShortApp:
         combo(5,"Ancho vertical (px)",self.resolution,("720","1080"))
         combo(6,"Encuadre",self.fill_mode,("crop","fit","smart"))
         combo(7,"Efecto cada (s)",self.interval,("10","15","20","30"))
-        for row,label,var in ((8,"Espejo horizontal",self.mirror),(9,"Zoom suave",self.zoom),
-                              (10,"Glitch breve",self.glitch)):
+        combo(8,"Calidad",self.quality,tuple(QUALITY_PROFILES))
+        for row,label,var in ((9,"Espejo horizontal",self.mirror),(10,"Zoom suave",self.zoom),
+                              (11,"Glitch breve",self.glitch),(12,"Reducir ruido",self.denoise),
+                              (13,"Eliminar bandas",self.deband),(14,"Normalizar audio",self.normalize_audio)):
             ttk.Checkbutton(left,text=label,variable=var).grid(row=row,column=0,columnspan=2,sticky="w")
-        ttk.Label(left,text="smart y adaptive requieren\npaquetes opcionales.",foreground="#64748b").grid(row=12,column=0,columnspan=2,sticky="w",pady=(6,0))
+        ttk.Label(left,text="Reducción de ruido y deband\naumentan el tiempo de exportación.",foreground="#64748b").grid(row=15,column=0,columnspan=2,sticky="w",pady=(6,0))
 
         table_frame = ttk.Frame(right)
         table_frame.pack(fill="both",expand=True)
@@ -439,7 +468,8 @@ class AutoShortApp:
 
     def settings(self):
         return Settings(self.output_format.get(),self.resolution.get(),self.mirror.get(),self.zoom.get(),
-                        self.glitch.get(),int(self.interval.get()),self.fill_mode.get())
+                        self.glitch.get(),int(self.interval.get()),self.fill_mode.get(),self.quality.get(),
+                        self.denoise.get(),self.deband.get(),self.normalize_audio.get())
 
     def update_controls(self,busy,exporting=False):
         self.busy = busy
