@@ -628,8 +628,7 @@ class AutoShortApp:
     def update_controls(self,busy,exporting=False):
         self.busy = busy
         valid = bool(self.cut_plan) and self.plan_key == self.key()
-        self.plan_button.configure(state="disabled" if busy else "normal")
-        self.start_button.configure(state="normal" if not busy and valid else "disabled")
+        self.generate_button.configure(state="disabled" if busy else "normal")
         for b in self.review_buttons:
             b.configure(state="normal" if not busy and valid else "disabled")
         self.pause_button.configure(state="normal" if exporting else "disabled")
