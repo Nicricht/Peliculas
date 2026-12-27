@@ -330,7 +330,8 @@ def visual_filters(profile, intensity="Moderada", metrics=None, denoise=False,
 def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
                       interval, fill_mode, start, end, scenes, anchors=None,
                       denoise=False, deband=False, color=True, visual="Adaptativo",
-                      intensity="Moderada", metrics=None):
+                      intensity="Moderada", metrics=None, settings_flash=False,
+                      settings_hue=False, settings_vignette=False, settings_sharpen=False):
     w,h = dimensions(info, output_format, resolution)
     restore, finish = visual_filters(visual if color else "Sin mejora", intensity,
                                      metrics, denoise, deband,
@@ -361,8 +362,20 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         filters.append(f"fps={info['fps']}")
         filters.append(f"zoompan=z='1+0.07*({bumps})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={w}x{h}:fps={info['fps']}")
     if glitch and gtimes:
-        enable = "+".join(f"between(t,{t:.4f},{t+.10:.4f})" for t in gtimes)
-        filters.append(f"rgbashift=rh=3:bh=-3:enable='{enable}'")
+        enable = "+".join(f"between(t,{t:.4f},{t+.22:.4f})" for t in gtimes)
+        filters.append(f"rgbashift=rh=5:bh=-5:enable='{enable}'")
+    if settings_flash and times:
+        enable = "+".join(f"between(t,{t:.4f},{t+.18:.4f})" for t in times)
+        filters.append(f"eq=brightness=0.10:enable='{enable}'")
+    if settings_hue and times:
+        enable = "+".join(f"between(t,{t+.15:.4f},{t+.85:.4f})" for t in times)
+        filters.append(f"hue=h='18':s=1.08:enable='{enable}'")
+    if settings_vignette and times:
+        enable = "+".join(f"between(t,{t:.4f},{t+1.0:.4f})" for t in times)
+        filters.append(f"vignette=angle=PI/5:enable='{enable}'")
+    if settings_sharpen and times:
+        enable = "+".join(f"between(t,{t:.4f},{t+1.1:.4f})" for t in times)
+        filters.append(f"unsharp=5:5:0.65:5:5:0.0:enable='{enable}'")
     filters.extend(finish)
     return ",".join(filters)
 
@@ -382,6 +395,10 @@ class Settings:
     normalize_audio: bool = False
     visual: str = "Adaptativo"
     intensity: str = "Moderada"
+    effect_flash: bool = False
+    effect_hue: bool = False
+    effect_vignette: bool = False
+    effect_sharpen: bool = False
 
 
 QUALITY_PROFILES = {
@@ -398,7 +415,8 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
     vf = make_video_filter(info, settings.output_format, settings.resolution, settings.mirror,
                            settings.zoom, settings.glitch, settings.interval, settings.fill_mode,
                            start, end, scenes, anchors,
-                           settings.denoise, settings.deband, True, settings.visual, settings.intensity, metrics)
+                           settings.denoise, settings.deband, True, settings.visual, settings.intensity, metrics,
+                           settings.effect_flash, settings.effect_hue, settings.effect_vignette, settings.effect_sharpen)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-i",str(video)]
     command += ["-t",f"{end-start:.6f}"]
     layered = settings.visual == "Profesional"
@@ -464,6 +482,10 @@ class AutoShortApp:
         self.mirror = tk.BooleanVar(value=False)
         self.zoom = tk.BooleanVar(value=True)
         self.glitch = tk.BooleanVar(value=False)
+        self.effect_flash = tk.BooleanVar(value=False)
+        self.effect_hue = tk.BooleanVar(value=False)
+        self.effect_vignette = tk.BooleanVar(value=False)
+        self.effect_sharpen = tk.BooleanVar(value=False)
         self.interval = tk.StringVar(value="3")
         self.quality = tk.StringVar(value="Equilibrado")
         self.denoise = tk.BooleanVar(value=False)
@@ -532,10 +554,12 @@ class AutoShortApp:
         combo(7,"Efecto cada (s)",self.interval,("3","5","10","15","20","30"))
         combo(8,"Calidad",self.quality,tuple(QUALITY_PROFILES))
         for row,label,var in ((9,"Espejo horizontal",self.mirror),(10,"Zoom suave",self.zoom),
-                              (11,"Glitch breve",self.glitch),(12,"Reducir ruido",self.denoise),
-                              (13,"Eliminar bandas",self.deband),(14,"Normalizar audio",self.normalize_audio)):
+                              (11,"Glitch cromático",self.glitch),(12,"Flash de luz",self.effect_flash),
+                              (13,"Cambio de tono",self.effect_hue),(14,"Viñeta dinámica",self.effect_vignette),
+                              (15,"Enfoque pulsado",self.effect_sharpen),(16,"Reducir ruido",self.denoise),
+                              (17,"Eliminar bandas",self.deband),(18,"Normalizar audio",self.normalize_audio)):
             ttk.Checkbutton(left,text=label,variable=var).grid(row=row,column=0,columnspan=2,sticky="w")
-        ttk.Label(left,text="Reducción de ruido y deband\naumentan el tiempo de exportación.",foreground="#64748b").grid(row=15,column=0,columnspan=2,sticky="w",pady=(6,0))
+        ttk.Label(left,text="Los efectos visuales se activan en cada intervalo.\nRuido y deband aumentan el tiempo de exportación.",foreground="#64748b").grid(row=19,column=0,columnspan=2,sticky="w",pady=(6,0))
 
         table_frame = ttk.Frame(right)
         table_frame.pack(fill="both",expand=True)
@@ -612,7 +636,8 @@ class AutoShortApp:
         return Settings(self.output_format.get(),self.resolution.get(),self.mirror.get(),self.zoom.get(),
                         self.glitch.get(),int(self.interval.get()),self.fill_mode.get(),self.quality.get(),
                         self.denoise.get(),self.deband.get(),self.normalize_audio.get(),
-                        self.visual.get(),self.intensity.get())
+                        self.visual.get(),self.intensity.get(),self.effect_flash.get(),
+                        self.effect_hue.get(),self.effect_vignette.get(),self.effect_sharpen.get())
 
     def update_controls(self,busy,exporting=False):
         self.busy = busy
