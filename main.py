@@ -388,13 +388,51 @@ class AutoShortApp:
             tree.selection_set(str(idx))
         buttons = ttk.Frame(window)
         buttons.pack(fill="x", padx=14, pady=10)
-        ttk.Button(buttons, text="Acortar 1 s", command=lambda: adjust(-1)).pack(side="left")
-        ttk.Button(buttons, text="Alargar 1 s", command=lambda: adjust(1)).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Vista previa", command=lambda: self.preview_selected(tree)).pack(side="left")
+        ttk.Button(buttons, text="Acortar 1 s", command=lambda: adjust(-1)).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Alargar 1 s", command=lambda: adjust(1)).pack(side="left")
         ttk.Button(buttons, text="Aceptar plan", command=window.destroy).pack(side="right")
         refresh()
         self.start_button.configure(state="normal")
         self.status.set(f"Plan listo: {len(plan)} Shorts; {scene_count} cambios de escena detectados.")
         self.detail.set("Revisa los límites antes de exportar.")
+
+    def preview_selected(self, tree):
+        selected = tree.selection()
+        if not selected:
+            messagebox.showinfo("Vista previa", "Selecciona primero un Short de la lista.")
+            return
+        index = int(selected[0])
+        start, end = self.cut_plan[index]
+        preview_dir = Path(os.getenv("TEMP", str(Path.home()))) / "AutoShort_Previews"
+        preview_dir.mkdir(parents=True, exist_ok=True)
+        preview_file = preview_dir / f"preview_short_{index + 1:03d}.mp4"
+        self.status.set(f"Preparando vista previa del Short {index + 1}...")
+        self.plan_button.configure(state="disabled")
+
+        def worker():
+            try:
+                duration = min(8.0, end - start)
+                command = [
+                    self.ffmpeg, "-hide_banner", "-y", "-ss", f"{start:.3f}",
+                    "-i", str(self.plan_video), "-t", f"{duration:.3f}",
+                    "-map", "0:v:0", "-map", "0:a:0?", "-vf",
+                    "scale=480:-2:force_original_aspect_ratio=decrease",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+                    "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
+                    str(preview_file)
+                ]
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                result = subprocess.run(command, capture_output=True, text=True,
+                                        encoding="utf-8", errors="replace",
+                                        creationflags=flags)
+                if result.returncode:
+                    raise RuntimeError((result.stderr or "No se pudo crear la vista previa.")[-2000:])
+                self.events.put(("preview_ready", str(preview_file), index + 1))
+            except Exception as exc:
+                self.events.put(("error", str(exc)))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def export_plan(self):
         if not self.cut_plan or not self.plan_video:
@@ -469,6 +507,11 @@ class AutoShortApp:
                     self.plan_button.configure(state="normal")
                     _, video, plan, scene_count = event
                     self.show_plan(video, plan, scene_count)
+                elif event[0] == "preview_ready":
+                    _, preview_path, number = event
+                    self.plan_button.configure(state="normal")
+                    self.status.set(f"Vista previa del Short {number} lista.")
+                    os.startfile(preview_path)
                 elif event[0] == "progress":
                     _, percent, current, total, filename = event
                     self.progress_value.set(percent)
