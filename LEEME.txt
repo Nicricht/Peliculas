@@ -65,7 +65,13 @@ Equilibrado (fast/CRF 20), Profesional (medium/CRF 18) y Máxima calidad
 los presets lentos consumen más tiempo de CPU, no añaden detalle al original.
 
 El escalado usa Lanczos. La mejora visual se elige en la ventana principal:
-- Adaptativo (predeterminado): examina tres fotogramas distribuidos en cada
+- Profesional (predeterminado): crea una capa de detalle mediante una copia
+  suavizada con Gaussian Blur y una mezcla matemática de diferencia
+  (A + 0.22 × (A - B)); equivale a realzar altas frecuencias sin necesitar
+  una imagen negativa visible. Después aplica contraste moderado y CAS.
+  Es un enfoque High Pass de intensidad contenida; puede acentuar ruido y
+  halos, por lo que conviene comparar antes de exportar.
+- Adaptativo: examina tres fotogramas distribuidos en cada
   Short a resolución nativa, mediante blockdetect, blurdetect y signalstats.
   Aplica deblock débil ante puntuación de bloques alta; ajusta el contraste
   moderadamente si el rango tonal es estrecho y sin extremos; usa CAS sobre
@@ -140,3 +146,16 @@ muestreo y vista previa comparativa. No requiere los paquetes opcionales.
 ## Política de procesamiento
 
 AutoShort es un programa sin IA. Utiliza algoritmos tradicionales, FFmpeg y, opcionalmente, OpenCV Haar Cascades y PySceneDetect. No instala ni descarga modelos neuronales. No se ofrece separación automática de voces y música porque esa tarea no se garantiza con los algoritmos tradicionales incluidos.
+
+
+### Enfoque por capas (perfil Profesional)
+
+El perfil Profesional crea dos ramas del mismo fotograma: una base y una
+copia suavizada con gblur. El filtro blend combina ambas mediante
+A + 0.22 × (A - B), que es una extracción de altas frecuencias seguida
+de recombinación. Es matemáticamente equivalente a un enfoque tipo
+unsharp/high-pass moderado; no recupera detalle que no exista en el original.
+La inversión de colores no es necesaria: la resta produce la misma capa
+de diferencias sin generar un negativo intermedio. La comparación antes /
+después incluye esta cadena. La intensidad actual es fija y conservadora;
+si genera halos o amplifica grano, usar Adaptativo o Natural.
