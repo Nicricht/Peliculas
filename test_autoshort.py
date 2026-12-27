@@ -55,6 +55,17 @@ class DialogueCutTests(unittest.TestCase):
             130, 60, [(59, 59.2)], tolerance=12)
         self.assertEqual(plan, [(0.0, 130)])
 
+    def test_pauses_under_one_second_are_not_cut_points(self):
+        plan = main.build_dialogue_cut_plan(
+            130, 60, [(59, 59.99)], tolerance=12)
+        self.assertEqual(plan, [(0.0, 130)])
+
+    def test_one_second_pause_is_valid_cut_point(self):
+        plan = main.build_dialogue_cut_plan(
+            130, 60, [(59, 60)], tolerance=12)
+        self.assertEqual(len(plan), 2)
+        self.assertAlmostEqual(plan[0][1], 59.5)
+
 
 
 class SilenceRemovalTests(unittest.TestCase):
