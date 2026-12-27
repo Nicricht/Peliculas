@@ -176,3 +176,12 @@ si genera halos o amplifica grano, usar Adaptativo o Natural.
 - **Pausar**: permite que termine el Short que se está exportando, lo verifica y lo guarda; luego detiene la cola. Al volver a pulsar Exportar Shorts, continúa con los pendientes de la misma sesión.
 - **Cancelar**: interrumpe inmediatamente el proceso FFmpeg actual y detiene la cola. Los Shorts que ya se completaron y verificaron se conservan. El archivo parcial se elimina.
 - Ambos controles conservan los archivos completos. Cancelar no borra los Shorts ya exportados.
+
+
+### Frecuencia de efectos visuales
+
+- La frecuencia predeterminada ahora es cada **3 segundos**.
+- El selector permite elegir 3, 5, 10, 15, 20 o 30 segundos.
+- Los efectos habilitados (zoom suave y glitch breve) pueden activarse en cada punto de la frecuencia seleccionada.
+- Desactivar un efecto mantiene la imagen sin ese tratamiento; el intervalo por sí solo no agrega efectos si todas las opciones de efecto están desactivadas.
+- Los efectos son creativos y estéticos. No eliminan derechos de autor ni garantizan evitar reclamaciones o detección de contenido.
