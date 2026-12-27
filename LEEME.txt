@@ -110,3 +110,9 @@ AutoShort/
 ├── LEEME.txt
 └── src/
 ```
+
+
+### Cambios de interfaz recientes
+- El contador de Shorts planificados y creados permanece integrado en la ventana principal, debajo de los controles de exportación. No se abre una pestaña adicional.
+- El modo de relleno vertical predeterminado ahora es `crop`, para llenar el lienzo 9:16 sin bandas desenfocadas.
+- El espejo horizontal queda desactivado de forma predeterminada para no invertir textos ni elementos de la película.
