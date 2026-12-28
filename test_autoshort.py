@@ -39,6 +39,10 @@ class SoundEffectTests(unittest.TestCase):
         self.assertIn("mod(t-4.000,12)",expression)
         self.assertIn("mod(t-12.000,12)",expression)
         self.assertEqual(expression.count("between("), 6)
+        self.assertIn("sin(2*PI*52*", expression)
+        self.assertIn("sin(2*PI*494*", expression)
+        self.assertIn("sin(2*PI*740*", expression)
+        self.assertIn("exp(-5.5*", expression)
         self.assertLess(len(expression), 3000)
 
 class ResumeSessionTests(unittest.TestCase):
