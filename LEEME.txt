@@ -289,8 +289,9 @@ La ventana principal incluye **REANUDAR EXPORTACIÓN**. Selecciona el mismo víd
 
 ### Efectos de sonido cinematográficos
 
-AutoShort utiliza el archivo local `assets/cinematic_effects.flac` (solo las cinco muestras aprobadas por el usuario, correspondientes a los segundos 12, 14, 16, 18 y 20 de la prueba anterior). El formato FLAC conserva las muestras sin pérdidas. Se conservan las muestras y los niveles de volumen aprobados, sin volver a generarlos. El primer sonido aparece a los 2 s y los siguientes cada 2 s; el ciclo dura 10 s y repite los cinco efectos en el mismo orden. Se mezclan con el audio original de la línea de tiempo final, incluso al recortar silencios, con un limitador de picos. La opción se puede desactivar desde las opciones avanzadas. No hay descargas ni dependencias nuevas.
+AutoShort utiliza exclusivamente el archivo local `assets/cinematic_effects.flac`, que contiene las cinco muestras aprobadas (12, 14, 16, 18 y 20 s de la demostración) sin pérdidas, en estéreo a 44,1 kHz. El bucle empieza al inicio del Short y se repite cada 10 s; cada efecto conserva su nivel, ritmo, tono y separación originales de 2 s. La normalización opcional y la protección contra saturación actúan exclusivamente sobre el audio original del vídeo, nunca sobre los efectos ni sobre la mezcla final. La salida utiliza AAC estéreo a 320 kb/s (compresión con pérdidas). No hay descargas ni nuevas dependencias. Se puede desactivar la opción en los ajustes avanzados. Los Shorts ya exportados con versiones anteriores deben generarse otra vez: la nueva versión de render invalida su sesión previa automáticamente.
 
 Tras actualizar desde una versión anterior, selecciona GENERAR SHORTS y preferiblemente una carpeta de salida nueva. El manifiesto incluye una versión de renderizado y registra cada Short solo después de una exportación y verificación correctas. REANUDAR EXPORTACIÓN conserva únicamente los vídeos registrados en una sesión compatible; los antiguos no se consideran válidos automáticamente.
 
 Pruebas: `py -m unittest -v test_autoshort` con FFmpeg y FFprobe disponibles.
+
