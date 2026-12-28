@@ -28,7 +28,7 @@ def open_editor(app):
         "output":tk.StringVar(value=str(default_dir/"cool_edit.mp4")),
         "mode":tk.StringVar(value="Híbrido"),"license":tk.StringVar(),
         "duration":tk.StringVar(value="15"),"fps":tk.StringVar(value="30"),
-        "resolution":tk.StringVar(value="1080"),"intensity":tk.StringVar(value="Equilibrada"),
+        "resolution":tk.StringVar(value="1080"),"intensity":tk.StringVar(value="Intensa"),
         "video_start":tk.StringVar(value="0"),"music_start":tk.StringVar(value="0"),
         "title":tk.StringVar(),"subtitles":tk.StringVar(),"volume":tk.StringVar(value="18"),
         "quality":tk.StringVar(value="Rápido"),
