@@ -285,3 +285,8 @@ Decisión: mantener FFmpeg como ruta predeterminada y ligera. No declarar que se
 La ventana principal incluye **REANUDAR EXPORTACIÓN**. Selecciona el mismo vídeo y la misma carpeta de destino y pulsa ese botón. AutoShort reconstruye el plan y compara el manifiesto de sesión con el vídeo original (ruta, tamaño y fecha de modificación), el plan de cortes y toda la configuración. Si coincide, inicia la exportación y verifica cada MP4 existente antes de omitirlo; continúa con el primer Short pendiente. Si un archivo está incompleto o no supera la verificación, se vuelve a generar. Si no existe una sesión compatible, se informa al usuario y no se sobrescriben los archivos. El botón también funciona después de cerrar y volver a abrir la aplicación, siempre que se conserve la carpeta de salida y el manifiesto oculto de sesión.
 
 **Importante:** usa la misma carpeta de salida y no cambies duración, modo de corte, efectos, resolución ni otros ajustes entre cancelar y reanudar. Los Shorts anteriores se conservan cuando el archivo está completo y validado.
+
+
+### Efectos de sonido automáticos
+
+AutoShort puede mezclar efectos sintéticos originales generados localmente por FFmpeg, sin descargar muestras ni instalar paquetes adicionales. La opción **Efectos de sonido automáticos variados** viene activada por defecto y alterna whoosh, impacto suave, tono digital y toque percusivo en intervalos variables aproximados de 8 a 13 segundos. Se mezclan a volumen moderado con la pista existente y se limitan los picos. Se pueden desactivar desde la interfaz. Estos efectos enriquecen el diseño sonoro, pero no eliminan ni evitan reclamaciones de derechos sobre música o audio protegido que ya esté presente.
