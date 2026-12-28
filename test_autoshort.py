@@ -43,6 +43,9 @@ class SoundEffectTests(unittest.TestCase):
         self.assertNotIn("mod(t-14.000,24)", expression)
         self.assertNotIn("mod(t-18.000,24)", expression)
         self.assertLess(len(expression), 6000)
+        import re
+        self.assertIsNone(re.search(r"\\bx\\b", expression))
+        self.assertIn("mod(t-2.000,20)", expression)
 
 class ResumeSessionTests(unittest.TestCase):
     def test_matching_manifest_allows_resume(self):
