@@ -308,3 +308,8 @@ Los efectos automáticos utilizan ahora capas de tonos armónicos con envolvente
 ### Perfil sonoro sobrio/cinematográfico
 
 La paleta de efectos evita pitidos agudos, arpegios brillantes y timbres de videojuego. Usa acentos sintéticos de baja frecuencia, impactos suaves y barridos descendentes, con ataques y colas graduales. La secuencia mantiene un evento cada 2 segundos. Estos efectos son recursos de edición y no garantizan evitar reclamaciones de derechos de autor.
+
+
+### Variedad ampliada de efectos
+
+La secuencia ahora dispone de 12 diseños sintéticos cinematográficos distintos en lugar de 6, alternados cada 2 segundos y repetidos en un ciclo de 24 segundos. Incluye variaciones de impactos graves, braams discretos, resonancias metálicas medias y barridos tonales descendentes. Se mantiene una mezcla contenida para no competir con los diálogos.
