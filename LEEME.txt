@@ -187,7 +187,7 @@ si genera halos o amplifica grano, usar Adaptativo o Natural.
 - Los efectos son creativos y estéticos. No eliminan derechos de autor ni garantizan evitar reclamaciones o detección de contenido.
 
 
-### Efectos visuales adicionales (cada 3 segundos)
+### Efectos visuales adicionales (cada 2 segundos)
 
 En la ventana principal se pueden activar independientemente:
 - **Zoom suave**: acercamiento breve y animado.
@@ -289,7 +289,7 @@ La ventana principal incluye **REANUDAR EXPORTACIÓN**. Selecciona el mismo víd
 
 ### Efectos de sonido automáticos
 
-AutoShort puede mezclar efectos sintéticos originales generados localmente por FFmpeg, sin descargar muestras ni instalar paquetes adicionales. La opción **Efectos de sonido automáticos variados** viene activada por defecto y alterna whoosh, impacto suave, tono digital y toque percusivo cada 3 segundos, alternando los tipos de efecto. Se mezclan a volumen moderado con la pista existente y se limitan los picos. Se pueden desactivar desde la interfaz. Estos efectos enriquecen el diseño sonoro, pero no eliminan ni evitan reclamaciones de derechos sobre música o audio protegido que ya esté presente.
+AutoShort puede mezclar efectos sintéticos originales generados localmente por FFmpeg, sin descargar muestras ni instalar paquetes adicionales. La opción **Efectos de sonido automáticos variados** viene activada por defecto y alterna whoosh, impacto suave, tono digital y toque percusivo cada 2 segundos, alternando los tipos de efecto. Se mezclan a volumen moderado con la pista existente y se limitan los picos. Se pueden desactivar desde la interfaz. Estos efectos enriquecen el diseño sonoro, pero no eliminan ni evitan reclamaciones de derechos sobre música o audio protegido que ya esté presente.
 
 
 ### Variaciones de tono en efectos de sonido
@@ -297,4 +297,4 @@ AutoShort puede mezclar efectos sintéticos originales generados localmente por 
 Los efectos sintéticos automáticos ahora alternan seis diseños: barrido ascendente de grave a agudo, impacto grave, chirrido digital ascendente, percusión aguda, barrido descendente de agudo a grave y acento alternado grave/agudo. Los efectos se generan localmente con FFmpeg y se mezclan con el audio original; no modifican el tono de las voces ni cambian la música original. La función no garantiza evitar reclamaciones de derechos sobre audio preexistente.
 
 
-La programación de efectos de sonido se realiza desde el segundo 3 del Short y se repite cada 3 segundos, alternando los seis diseños de tono.
+La programación de efectos de sonido se realiza desde el segundo 3 del Short y se repite cada 2 segundos, alternando los seis diseños de tono.
