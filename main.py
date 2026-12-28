@@ -623,7 +623,7 @@ def mixed_audio_graph(source, normalize, duration):
            "aloop=loop=-1:size=44100,atrim=duration={:.6f}[sfxloop]").format(duration)
     return (programme + "[original];" + sfx +
             ";[original][sfxloop]amix=inputs=2:duration=first:"
-            "dropout_transition=0:normalize=0[aout]")
+            "dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0:latency=1[aout]")
 
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
