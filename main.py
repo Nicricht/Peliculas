@@ -666,7 +666,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         elif not use_sfx:
             command += ["-map","0:a:0?"]
     command += ["-sn","-dn","-c:v","libx264","-preset",QUALITY_PROFILES[settings.quality][0],
-                "-crf",str(QUALITY_PROFILES[settings.quality][1]),"-pix_fmt","yuv420p","-c:a","aac","-b:a","192k"]
+                "-crf",str(QUALITY_PROFILES[settings.quality][1]),"-pix_fmt","yuv420p","-c:a","aac","-b:a","320k"]
     if info["audio"] and settings.normalize_audio and not (trim_silence or use_sfx):
         command += ["-af","loudnorm=I=-16:TP=-1.5:LRA=11","-ar","48000"]
     command += ["-t",f"{output_audio_duration:.6f}","-movflags","+faststart","-progress","pipe:1",str(destination)]
