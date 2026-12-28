@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 4
+RENDER_VERSION = 5
 
 
 def find_executable(name):
@@ -570,18 +570,17 @@ QUALITY_PROFILES = {
 
 
 def mixed_audio_graph(source, normalize):
-    """Mix approved effects without changing their level, timing, pitch or dynamics.
-
-    The asset already contains the intended spacing between effects. Do not add
-    another delay or per-track gain. A post-mix limiter reshapes their transients.
-    """
+    """Keep the approved stereo effects at their original sample rate and gain."""
+    # Match the WAV/FLAC format on the programme branch, not the effects branch.
+    # Reserve headroom only on programme audio: asset peak is 0.6473, so 0.30
+    # leaves a margin for encoding. Never limit or normalize the summed signal.
+    fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
+    programme = f"{source}{fmt}"
     if normalize:
-        # Normalize only the original programme audio, never the sound effects.
-        graph = f"{source}loudnorm=I=-16:TP=-1.5:LRA=11[original];"
-        graph += "[original][1:a:0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0"
-    else:
-        graph = f"{source}[1:a:0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0"
-    return graph + "[aout]"
+        programme += f",loudnorm=I=-16:TP=-1.5:LRA=11,{fmt}"
+    programme += ",alimiter=limit=0.30:level=0:latency=1[original]"
+    return (programme + ";[original][1:a:0]amix=inputs=2:duration=first:"
+            "dropout_transition=0:normalize=0[aout]")
 
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
@@ -667,6 +666,8 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
             command += ["-map","0:a:0?"]
     command += ["-sn","-dn","-c:v","libx264","-preset",QUALITY_PROFILES[settings.quality][0],
                 "-crf",str(QUALITY_PROFILES[settings.quality][1]),"-pix_fmt","yuv420p","-c:a","aac","-b:a","320k"]
+    if use_sfx:
+        command += ["-ar","44100","-ac","2"]
     if info["audio"] and settings.normalize_audio and not (trim_silence or use_sfx):
         command += ["-af","loudnorm=I=-16:TP=-1.5:LRA=11","-ar","48000"]
     command += ["-t",f"{output_audio_duration:.6f}","-movflags","+faststart","-progress","pipe:1",str(destination)]
@@ -1299,3 +1300,4 @@ def main():
 
 if __name__=="__main__":
     main()
+
