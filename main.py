@@ -588,7 +588,7 @@ def build_sound_effect_expression(duration):
         else:
             sound="0.10*sin(2*PI*1050*{x})*exp(-22*{x})".format(x=local); length=0.18
         expression="if(between(t,{:.3f},{:.3f}),{}, {})".format(start,start+length,sound,expression)
-    return expression
+    return expression.replace(",", r"\\,")
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
                    anchors=None, metrics=None, compare=False, audio_pauses=None):
