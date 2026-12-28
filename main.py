@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 13
+RENDER_VERSION = 14
 
 
 def find_executable(name):
@@ -549,9 +549,9 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
                 )
             )
     if dvd_bounce:
-        # Original AUTO wordmark, not the copyrighted DVD screensaver logo.
+        # AutoShort wordmark, floating directly over the video without a background panel.
         speed = 210.0
-        box_w = max(130, round(w * 0.34))
+        box_w = max(190, round(w * 0.48))
         box_h = max(58, round(h * 0.14))
         span_x = max(1, w - box_w)
         span_y = max(1, h - box_h)
@@ -571,7 +571,7 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         if font_path is None:
             raise RuntimeError("No se encontró una fuente compatible para el logo flotante.")
         fontfile = str(font_path).replace("\\", "/").replace(":", r"\:")
-        filters.append("drawtext=fontfile='{}':text='AUTO':fontsize={}:fontcolor_expr='{}':borderw=3:bordercolor=black@0.75:shadowcolor=black@0.65:shadowx=3:shadowy=3:x='{}':y='{}':box=1:boxcolor=black@0.18:boxborderw=9".format(fontfile, max(38, round(w * 0.085)), color_expr, x_expr, y_expr))
+        filters.append("drawtext=fontfile='{}':text='AutoShort':fontsize={}:fontcolor_expr='{}':borderw=2:bordercolor=black@0.42:shadowcolor=black@0.35:shadowx=2:shadowy=2:x='{}':y='{}'".format(fontfile, max(38, round(w * 0.075)), color_expr, x_expr, y_expr))
     return ",".join(filters)
 
 
