@@ -1193,6 +1193,16 @@ class AutoShortApp:
                     err.seek(0)
                     raise RuntimeError(err.read()[-3000:] or "Falló un proceso de exportación.")
 
+    def remove_partial_safely(self,path):
+        """Remove an export temp file without masking the real export error on Windows."""
+        try:
+            path.unlink(missing_ok=True)
+            return True
+        except PermissionError:
+            return False
+        except OSError:
+            return False
+
     def export_worker(self,video,output,plan,info,scenes,settings):
         partial_files = []
         try:
@@ -1260,7 +1270,11 @@ class AutoShortApp:
                 anchors = smart_anchors(video,a,b,scenes) if settings.fill_mode=="smart" and settings.output_format=="vertical" else None
                 temp = output/(destination.stem + ".partial.mp4")
                 partial_files.append(temp)
-                temp.unlink(missing_ok=True)
+                if not self.remove_partial_safely(temp):
+                    raise RuntimeError(
+                        f"No se puede reutilizar el temporal {temp.name}: Windows lo mantiene abierto. "
+                        "Cierra el reproductor de vídeo y desactiva el panel de vista previa del Explorador."
+                    )
                 metrics = None
                 if settings.visual == "Adaptativo":
                     self.events.put(("status",f"Analizando calidad visual: Short {index+1} de {total}"))
@@ -1300,13 +1314,23 @@ class AutoShortApp:
                     return
             self.events.put(("done",str(output),total))
         except InterruptedError:
+            locked=[]
             for path in partial_files:
-                path.unlink(missing_ok=True)
+                if not self.remove_partial_safely(path):
+                    locked.append(path.name)
+            if locked:
+                self.events.put(("status","Cancelado. Algunos temporales siguen abiertos y no se pudieron borrar: "+", ".join(locked)))
             self.events.put(("cancelled",))
         except Exception as exc:
+            # Cleanup must never replace the original export exception with WinError 32.
+            locked=[]
             for path in partial_files:
-                path.unlink(missing_ok=True)
-            self.events.put(("error",str(exc)))
+                if not self.remove_partial_safely(path):
+                    locked.append(path.name)
+            message=str(exc)
+            if locked:
+                message += "\\nWindows mantiene abiertos estos temporales; ciérralos manualmente cuando termine el proceso: "+", ".join(locked)
+            self.events.put(("error",message))
 
     def set_count(self,created,total):
         self.count.set(f"Total: {total}    Creados: {created}    Pendientes: {total-created}")
