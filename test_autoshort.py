@@ -33,15 +33,15 @@ class PlanningTests(unittest.TestCase):
 
 
 class SoundEffectTests(unittest.TestCase):
-    def test_twelve_cinematic_effects_repeat_every_two_seconds(self):
+    def test_ten_boosted_cinematic_effects_repeat_every_two_seconds(self):
         expression=main.build_sound_effect_expression(240)
-        self.assertIn("mod(t-2.000,24)",expression)
-        self.assertIn("mod(t-24.000,24)",expression)
-        self.assertEqual(expression.count("between("), 12)
-        self.assertIn("sin(2*PI*46*", expression)
-        self.assertIn("sin(2*PI*36*", expression)
-        self.assertIn("sin(2*PI*68*", expression)
-        self.assertNotIn("sin(2*PI*1450*", expression)
+        self.assertIn("mod(t-2.000,20)",expression)
+        self.assertIn("mod(t-20.000,20)",expression)
+        self.assertEqual(expression.count("between("), 10)
+        self.assertIn("0.24*(sin(2*PI*46*", expression)
+        self.assertIn("0.17*(sin(2*PI*38*", expression)
+        self.assertNotIn("mod(t-14.000,24)", expression)
+        self.assertNotIn("mod(t-18.000,24)", expression)
         self.assertLess(len(expression), 6000)
 
 class ResumeSessionTests(unittest.TestCase):
