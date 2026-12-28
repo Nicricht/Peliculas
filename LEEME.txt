@@ -315,11 +315,17 @@ Pruebas: `py -m unittest -v test_autoshort` con FFmpeg y FFprobe disponibles.
 
 ## Nuevo modo de edición musical
 
-Pulsa «Edición musical: Cool Edit / Conversacional» para generar un edit
-individual con una pista local y su nota de licencia. Solo Cool Edit requiere
+Pulsa «Edición musical: Híbrido / Cool Edit / Conversacional» para generar un edit
+individual con una pista local y su nota de licencia. Cool Edit e Híbrido requieren
 instalar NumPy: py -m pip install -r requirements-cool.txt. Incluye tres niveles de intensidad,
 1080×1920/720×1280, 30/60 FPS, análisis de golpes y registro JSON del plan.
 Conversacional añade música a la voz y acepta SRT existente o subtítulos
 de texto incrustados; no transcribe voz por sí mismo. El flujo por lotes
 anterior permanece disponible. Consulta COOL_EDIT.md para la arquitectura,
 investigación, herramientas, pruebas y límites.
+
+Híbrido es la opción inicial: combina conversación, subtítulos si existen,
+música Phonk, zooms sincronizados y otros efectos en un mismo MP4. En las
+pausas acústicas sube la música y aplica acentos más fuertes, sin mover las
+frases a otro plano ni sustituir el audio original. Los otros dos estilos
+siguen disponibles por separado.
