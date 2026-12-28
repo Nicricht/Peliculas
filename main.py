@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 17
+RENDER_VERSION = 18
 
 
 def find_executable(name):
@@ -522,8 +522,10 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
     if output_format == "vertical":
         # Even seconds: cyan light streak sweeps across the frame.
         filters.append("drawbox=x='mod(t*iw/0.42,iw)':y=0:w='max(12,iw*0.04)':h=ih:color=0x00D9FF@0.82:t=fill:enable='gte(t,1)*lt(mod(t,2),0.42)'")
-        # Odd seconds: bright white frame pulse, alternating with the streak.
-        filters.append("drawbox=x=iw*0.018:y=ih*0.012:w=iw*0.964:h=ih*0.976:color=0xFFFFFF@0.92:t=14:enable='gte(t,1)*gte(mod(t,2),1)*lt(mod(t,2),1.22)'")
+        # Odd seconds: brief warm cinematic impact flash, alternating with the streak.
+        filters.append("drawbox=x=0:y=0:w=iw:h=ih:color=0xFFB347@0.30:t=fill:enable='gte(t,1)*gte(mod(t,2),1)*lt(mod(t,2),1.14)'")
+        # A thin moving scanline adds kinetic texture without obscuring faces.
+        filters.append("drawbox=x=0:y='mod(t*ih*1.8,ih)':w=iw:h='max(2,ih*0.003)':color=white@0.42:t=fill:enable='gte(t,1)*lt(mod(t,2),0.16)'")
     if like_heart and output_format == "vertical":
         # Floating heart only: transparent background, no label. Pop/bounce three times per Short.
         symbol_fonts = [
@@ -779,8 +781,8 @@ class AutoShortApp:
         self.denoise = tk.BooleanVar(value=False)
         self.deband = tk.BooleanVar(value=False)
         self.normalize_audio = tk.BooleanVar(value=False)
-        self.visual = tk.StringVar(value="Natural")
-        self.intensity = tk.StringVar(value="Moderada")
+        self.visual = tk.StringVar(value="Cinematográfico")
+        self.intensity = tk.StringVar(value="Alta")
         self.compare = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value="Selecciona un vídeo.")
         self.detail = tk.StringVar()
