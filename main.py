@@ -188,7 +188,7 @@ def kept_duration(intervals):
     return sum(end-start for start,end in intervals)
 
 def build_dialogue_cut_plan(duration, target_seconds, pauses, tolerance=15,
-                            min_segment=8, min_pause=1.0):
+                            min_segment=8, min_pause=0.5):
     """Cut only inside detected pauses; prefer target duration but never force a speech cut.
     If no safe pause exists, keep the remaining dialogue together.
     """
