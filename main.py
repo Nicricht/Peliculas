@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 15
+RENDER_VERSION = 16
 
 
 def find_executable(name):
@@ -611,17 +611,18 @@ QUALITY_PROFILES = {
 
 
 
-def mixed_audio_graph(source, normalize):
-    """Keep the approved stereo effects at their original sample rate and gain."""
-    # Match the WAV/FLAC format on the programme branch, not the effects branch.
-    # Reserve headroom only on programme audio: asset peak is 0.6473, so 0.30
-    # leaves a margin for encoding. Never limit or normalize the summed signal.
+def mixed_audio_graph(source, normalize, duration):
+    """Mix the programme with the approved one-second sound cue, repeated every second."""
     fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
     programme = f"{source}{fmt}"
     if normalize:
         programme += f",loudnorm=I=-16:TP=-1.5:LRA=11,{fmt}"
-    programme += ",alimiter=limit=0.30:level=0:latency=1[original]"
-    return (programme + ";[original][1:a:0]amix=inputs=2:duration=first:"
+    # Repeat the first second of the approved cue exactly once per second.
+    # Keep the source sample unchanged and avoid huge per-second filter expressions.
+    sfx = ("[1:a:0]atrim=start=0:duration=1,asetpts=PTS-STARTPTS,"
+           "aloop=loop=-1:size=44100,atrim=duration={:.6f}[sfxloop]").format(duration)
+    return (programme + "[original];" + sfx +
+            ";[original][sfxloop]amix=inputs=2:duration=first:"
             "dropout_transition=0:normalize=0[aout]")
 
 
@@ -668,7 +669,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         else:
             parts.append("[vcat]{}[out]".format(vf))
         if use_sfx:
-            parts.append(mixed_audio_graph("[acat]", settings.normalize_audio))
+            parts.append(mixed_audio_graph("[acat]", settings.normalize_audio, output_audio_duration))
         elif settings.normalize_audio:
             parts.append("[acat]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[aout]")
         command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[aout]" if use_sfx or settings.normalize_audio else "[acat]"]
@@ -694,7 +695,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered];" +
                "[layered]{}[out]".format(vf))
         if use_sfx:
-            graph += ";" + mixed_audio_graph("[0:a:0]", settings.normalize_audio)
+            graph += ";" + mixed_audio_graph("[0:a:0]", settings.normalize_audio, output_audio_duration)
             audio_in_graph = True
         command += ["-filter_complex_threads","2","-filter_complex",graph,
                     "-map","[out]"]
@@ -704,7 +705,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         command += ["-map","0:{}".format(info.get("video_index")),"-filter_threads","2","-vf",vf]
     if not trim_silence:
         if use_sfx and not audio_in_graph:
-            command += ["-filter_complex_threads","2","-filter_complex",mixed_audio_graph("[0:a:0]", settings.normalize_audio),"-map","[aout]"]
+            command += ["-filter_complex_threads","2","-filter_complex",mixed_audio_graph("[0:a:0]", settings.normalize_audio, output_audio_duration),"-map","[aout]"]
         elif not use_sfx:
             command += ["-map","0:a:0?"]
     command += ["-sn","-dn","-c:v","libx264","-preset",QUALITY_PROFILES[settings.quality][0],
@@ -864,7 +865,7 @@ class AutoShortApp:
         combo(controls,12,"Umbral acústico (dB)",self.silence_noise_db,("-40","-36","-32","-28","-24"))
         combo(controls,13,"Margen de seguridad (s)",self.silence_margin,("0.00","0.05","0.08","0.12","0.20"))
         ttk.Checkbutton(controls,text="Pedir revisión de cortes detectados antes de exportar",variable=self.silence_review).grid(row=14,column=0,columnspan=3,sticky="w")
-        ttk.Checkbutton(controls,text="Efectos cinematográficos (cada 2 s)",variable=self.sound_effects).grid(row=15,column=0,columnspan=3,sticky="w",pady=(4,2))
+        ttk.Checkbutton(controls,text="Efectos de sonido (cada 1 s)",variable=self.sound_effects).grid(row=15,column=0,columnspan=3,sticky="w",pady=(4,2))
         ttk.Label(controls,text="Detecta silencio acústico, no voz: música o ruido continuo pueden ocultar pausas.").grid(row=16,column=0,columnspan=3,sticky="w",pady=(2,0))
         review=ttk.LabelFrame(self.advanced_frame,text="Plan y revisión de Shorts",padding=6); review.pack(fill="both",expand=True,pady=(8,0))
         table_frame=ttk.Frame(review); table_frame.pack(fill="both",expand=True)
