@@ -26,7 +26,7 @@ def open_editor(app):
     values={
         "video":tk.StringVar(value=source),"music":tk.StringVar(),
         "output":tk.StringVar(value=str(default_dir/"cool_edit.mp4")),
-        "mode":tk.StringVar(value="Cool Edit"),"license":tk.StringVar(),
+        "mode":tk.StringVar(value="Híbrido"),"license":tk.StringVar(),
         "duration":tk.StringVar(value="15"),"fps":tk.StringVar(value="30"),
         "resolution":tk.StringVar(value="1080"),"intensity":tk.StringVar(value="Equilibrada"),
         "video_start":tk.StringVar(value="0"),"music_start":tk.StringVar(value="0"),
@@ -54,7 +54,7 @@ def open_editor(app):
             button.grid(row=row,column=2,padx=(8,0))
             inputs.append((button,"normal"))
         return widget
-    field(0,"Estilo","mode",("Cool Edit","Conversacional"))
+    field(0,"Estilo","mode",("Híbrido","Cool Edit","Conversacional"))
     field(1,"Vídeo","video",select=True)
     field(2,"Música local","music",select=True)
     field(3,"Archivo de salida","output",select=True,save=True)
@@ -65,11 +65,11 @@ def open_editor(app):
     field(8,"Intensidad Cool Edit","intensity",("Suave","Equilibrada","Intensa"))
     field(9,"Inicio del vídeo (s)","video_start")
     field(10,"Inicio de música (s)","music_start")
-    field(11,"Título (solo Cool Edit)","title")
-    field(12,"SRT (conversacional, opcional)","subtitles",select=True)
-    field(13,"Volumen música conversacional (%)","volume",("5","10","18","25","35"))
+    field(11,"Título (Cool Edit / Híbrido)","title")
+    field(12,"SRT (diálogo, opcional)","subtitles",select=True)
+    field(13,"Volumen música durante diálogo (%)","volume",("5","10","18","25","35"))
     field(14,"Calidad","quality",("Muy rápido","Rápido","Equilibrado","Profesional"))
-    status=tk.StringVar(value="Cool Edit utiliza la pista musical como audio principal.")
+    status=tk.StringVar(value="Híbrido conserva la conversación y sincroniza efectos con la música.")
     ttk.Label(panel,textvariable=status,wraplength=620).grid(row=15,column=0,columnspan=3,sticky="w",pady=(8,4))
     bar=ttk.Progressbar(panel,mode="indeterminate")
     bar.grid(row=16,column=0,columnspan=3,sticky="ew")
@@ -88,12 +88,12 @@ def open_editor(app):
                 raise ValueError("Completa vídeo, música, salida y licencia.")
             opt=Options(duration=float(data["duration"]),fps=int(data["fps"]),resolution=data["resolution"],
                 intensity=data["intensity"],video_start=float(data["video_start"]),music_start=float(data["music_start"]),
-                license_note=data["license"],title=data["title"] if data["mode"]=="Cool Edit" else "",
+                license_note=data["license"],title=data["title"] if data["mode"]!="Conversacional" else "",
                 music_volume=float(data["volume"])/100,mode=data["mode"],
-                subtitles=data["subtitles"] if data["mode"]=="Conversacional" else "",quality=data["quality"])
+                subtitles=data["subtitles"] if data["mode"]!="Cool Edit" else "",quality=data["quality"])
             opt.validate()
             output_path=Path(data["output"]).resolve()
-            if opt.mode=="Cool Edit":
+            if opt.mode in ("Cool Edit","Híbrido"):
                 from cool_edit import numpy
                 numpy()
             if output_path.exists() or output_path.with_suffix(".edit.json").exists():
@@ -153,7 +153,7 @@ def open_editor(app):
                     return
                 if kind=="done":
                     status.set(f"Edit verificado · {value['duration']:.2f} s · {value['verified_format']['fps']} FPS"
-                               +(f" · {value['bpm']:.1f} BPM · {len(value['shots'])} planos" if "bpm" in value else ""))
+                               +(f" · {value['bpm']:.1f} BPM · {len(value.get('shots',value.get('accents',[])))} acentos/planos" if "bpm" in value else ""))
                     play.configure(state="normal")
                 elif kind=="cancelled": status.set("Edición cancelada; no se publicó ningún archivo parcial.")
                 else:
