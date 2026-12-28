@@ -575,10 +575,12 @@ def mixed_audio_graph(source, normalize):
     The asset already contains the intended spacing between effects. Do not add
     another delay or per-track gain. A post-mix limiter reshapes their transients.
     """
-    graph = f"{source}[1:a:0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0"
     if normalize:
-        # Normalization is explicit and applies only when the user enables it.
-        graph += ",loudnorm=I=-16:TP=-1.5:LRA=11"
+        # Normalize only the original programme audio, never the sound effects.
+        graph = f"{source}loudnorm=I=-16:TP=-1.5:LRA=11[original];"
+        graph += "[original][1:a:0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0"
+    else:
+        graph = f"{source}[1:a:0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0"
     return graph + "[aout]"
 
 
