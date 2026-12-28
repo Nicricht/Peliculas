@@ -38,10 +38,10 @@ class PlanningTests(unittest.TestCase):
 
 
 class SoundEffectTests(unittest.TestCase):
-    def test_demo_asset_is_present_and_unchanged(self):
+    def test_selected_asset_is_present_and_unchanged(self):
         self.assertTrue(main.SFX_ASSET.is_file())
         self.assertEqual(hashlib.sha256(main.SFX_ASSET.read_bytes()).hexdigest(),
-                         "eabd425ae7f871d538672ebc2f01743a83359617f6bce930ab4fc49784edbf50")
+                         "ccdbb8cfbb4f2272a5b7ef8edb111e24ec25213c9ccf9f971a75330f28b8d9ab")
 
 class ResumeSessionTests(unittest.TestCase):
     def test_matching_manifest_allows_resume(self):
@@ -351,6 +351,15 @@ class IntegrationTests(unittest.TestCase):
             self.assertLess(difference(3.2,3.8),150)
             for t in range(2,25,2):
                 self.assertGreater(difference(t+.08,t+.8),750, t)
+            # The same five effects must recur in the same order every ten seconds.
+            def effect_at(t):
+                a,b=int((t+.08)*44100),int((t+.8)*44100)
+                return [x-y for x,y in zip(on[a:b],off[a:b])]
+            for t in range(2,11,2):
+                first,second=effect_at(t),effect_at(t+10)
+                correlation=sum(x*y for x,y in zip(first,second))/math.sqrt(
+                    sum(x*x for x in first)*sum(y*y for y in second))
+                self.assertGreater(correlation,.90, (t,correlation))
             self.assertGreater(max(abs(v) for v in on),max(abs(v) for v in off)*1.5)
             self.assertLess(max(abs(v) for v in on),32767)
             export("layered-normalized.mp4",replace(settings,visual="Profesional",normalize_audio=True))
