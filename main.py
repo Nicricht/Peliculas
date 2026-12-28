@@ -569,12 +569,12 @@ QUALITY_PROFILES = {
 def build_sound_effect_expression(duration):
     """Generate varied original SFX with low, high, rising and falling pitch."""
     events=[]
-    t=8.0
-    gaps=(9,11,8,12,10,9,13)
+    t=3.0
+    gap=3.0
     index=0
     while t < duration-2:
         events.append((t,index%6))
-        t += gaps[index%len(gaps)]
+        t += gap
         index += 1
     expression="0"
     for event_start,kind in reversed(events):
