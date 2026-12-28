@@ -600,19 +600,22 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                            settings.effect_flash, settings.effect_hue, settings.effect_vignette, settings.effect_sharpen)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-i",str(video)]
     command += ["-t",f"{end-start:.6f}"]
-    use_sfx=bool(settings.sound_effects and info["audio"] and not compare)
-    if use_sfx:
-        expression=build_sound_effect_expression(end-start)
-        # Quote the full expression so FFmpeg treats commas as math syntax,
-        # not as separators between filters/options.
-        command += ["-f","lavfi","-t",f"{end-start:.6f}","-i",
-                    "aevalsrc=exprs='"+expression+"':s=48000"]
     layered = settings.visual == "Profesional"
     trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
-    audio_in_graph = False
+    intervals = None
     if trim_silence:
         intervals=build_keep_intervals(end-start,audio_pauses,settings.silence_min,settings.silence_keep,settings.silence_margin)
         intervals=align_intervals_to_frames(intervals,info.get('fps','30'))
+    # Effects are generated on the FINAL timeline. If silence removal shortens
+    # the clip, the SFX source must have that shortened duration too.
+    output_audio_duration = sum(b-a for a,b in intervals) if intervals else end-start
+    use_sfx=bool(settings.sound_effects and info["audio"] and not compare and output_audio_duration >= 2.0)
+    if use_sfx:
+        expression=build_sound_effect_expression(output_audio_duration)
+        command += ["-f","lavfi","-t",f"{output_audio_duration:.6f}","-i",
+                    "aevalsrc=exprs='"+expression+"':s=48000"]
+    audio_in_graph = False
+    if trim_silence:
         parts=[]
         for index,(a,b) in enumerate(intervals):
             parts.append("[0:{}]trim=start={:.6f}:end={:.6f},setpts=PTS-STARTPTS[v{}]".format(info.get("video_index"),a,b,index))
@@ -631,7 +634,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         else:
             parts.append("[vcat]{}[out]".format(vf))
         if use_sfx:
-            parts.append("[1:a:0]volume=1.8[effects];[acat][effects]amix=inputs=2:duration=first:weights='1 0.85':normalize=0,alimiter=limit=0.98:level=0[aout]")
+            parts.append("[1:a:0]volume=1.8[effects];[acat][effects]amix=inputs=2:duration=first:weights='1 0.85':normalize=0[aout]")
         command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[aout]" if use_sfx else "[acat]"]
     elif compare:
         before = make_video_filter(info, settings.output_format, settings.resolution,
@@ -655,7 +658,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered];" +
                "[layered]{}[out]".format(vf))
         if use_sfx:
-            graph += ";[0:a:0][1:a:0]amix=inputs=2:duration=first:weights='1 0.85':normalize=0,alimiter=limit=0.98:level=0[aout]"
+            graph += ";[1:a:0]volume=1.8[effects];[0:a:0][effects]amix=inputs=2:duration=first:weights='1 0.85':normalize=0[aout]"
             audio_in_graph = True
         command += ["-filter_complex_threads","2","-filter_complex",graph,
                     "-map","[out]"]
@@ -665,7 +668,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         command += ["-map","0:{}".format(info.get("video_index")),"-filter_threads","2","-vf",vf]
     if not trim_silence:
         if use_sfx and not audio_in_graph:
-            command += ["-filter_complex","[0:a:0]anull[original];[1:a:0]volume=1.8[effects];[original][effects]amix=inputs=2:duration=first:weights='1 0.85':normalize=0,alimiter=limit=0.98:level=0[aout]","-map","[aout]"]
+            command += ["-filter_complex","[1:a:0]volume=1.8[effects];[0:a:0][effects]amix=inputs=2:duration=first:weights='1 0.85':normalize=0[aout]","-map","[aout]"]
         elif not use_sfx:
             command += ["-map","0:a:0?"]
     command += ["-sn","-dn","-c:v","libx264","-preset",QUALITY_PROFILES[settings.quality][0],
