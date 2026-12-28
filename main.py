@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 18
+RENDER_VERSION = 19
 
 
 def find_executable(name):
@@ -615,10 +615,10 @@ QUALITY_PROFILES = {
 
 
 
-def mixed_audio_graph(source, normalize, duration):
+def mixed_audio_graph(source, normalize, duration, apply_speed=True):
     """Mix the programme with the approved one-second sound cue, repeated every second."""
     fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
-    programme = f"{source}{fmt},atempo=1.20"
+    programme = f"{source}{fmt}" + (",atempo=1.20" if apply_speed else "")
     if normalize:
         programme += f",loudnorm=I=-16:TP=-1.5:LRA=11,{fmt}"
     # Repeat the first second of the approved cue exactly once per second.
@@ -673,7 +673,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         else:
             parts.append("[vcat]{}[out]".format(vf))
         if use_sfx:
-            parts.append(mixed_audio_graph("[acat]", settings.normalize_audio, output_audio_duration))
+            parts.append(mixed_audio_graph("[acat]", settings.normalize_audio, output_audio_duration, apply_speed=False))
         elif settings.normalize_audio:
             parts.append("[acat]atempo=1.20,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[aout]")
         command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[aout]" if use_sfx or settings.normalize_audio else "[acat]"]
