@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 5
+RENDER_VERSION = 6
 
 
 def find_executable(name):
@@ -482,7 +482,8 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
                       interval, fill_mode, start, end, scenes, anchors=None,
                       denoise=False, deband=False, color=True, visual="Adaptativo",
                       intensity="Moderada", metrics=None, settings_flash=False,
-                      settings_hue=False, settings_vignette=False, settings_sharpen=False):
+                      settings_hue=False, settings_vignette=False, settings_sharpen=False,
+                      dvd_bounce=False):
     w,h = dimensions(info, output_format, resolution)
     restore, finish = visual_filters(visual if color else "Sin mejora", intensity,
                                      metrics, denoise, deband,
@@ -528,6 +529,19 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         enable = "+".join(f"between(t,{t:.4f},{t+1.1:.4f})" for t in times)
         filters.append(f"unsharp=5:5:0.65:5:5:0.0:enable='{enable}'")
     filters.extend(finish)
+    if dvd_bounce:
+        # Original AUTO wordmark, not the copyrighted DVD screensaver logo.
+        speed = 210.0
+        box_w = max(90, round(w * 0.22))
+        box_h = max(42, round(h * 0.095))
+        span_x = max(1, w - box_w)
+        span_y = max(1, h - box_h)
+        x_expr = f"({span_x})-abs(mod(t*{speed:.1f},2*{span_x})-{span_x})"
+        y_expr = f"({span_y})-abs(mod(t*{speed*.73:.1f},2*{span_y})-{span_y})"
+        collisions = f"mod(floor(t*{speed:.1f}/{span_x})+floor(t*{speed*.73:.1f}/{span_y}),6)"
+        palette = ("if(eq({n},0),16737792,if(eq({n},1),16763904,if(eq({n},2),65535,if(eq({n},3),65280,if(eq({n},4),16711935,16777215)))))").format(n=collisions)
+        color_expr = f"%{{eif\\:{palette}\\:x\\:6}}"
+        filters.append("drawtext=font='Arial':text='AUTO':fontsize={}:fontcolor_expr='{}':borderw=3:bordercolor=black@0.75:shadowcolor=black@0.65:shadowx=3:shadowy=3:x='{}':y='{}':box=1:boxcolor=black@0.18:boxborderw=9".format(max(24, round(w * 0.055)), color_expr, x_expr, y_expr))
     return ",".join(filters)
 
 
@@ -557,6 +571,7 @@ class Settings:
     silence_margin: float = 0.08
     silence_review: bool = False
     sound_effects: bool = True
+    effect_dvd_bounce: bool = True
 
 
 QUALITY_PROFILES = {
@@ -589,7 +604,8 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                            settings.zoom, settings.glitch, settings.interval, settings.fill_mode,
                            start, end, scenes, anchors,
                            settings.denoise, settings.deband, True, settings.visual, settings.intensity, metrics,
-                           settings.effect_flash, settings.effect_hue, settings.effect_vignette, settings.effect_sharpen)
+                           settings.effect_flash, settings.effect_hue, settings.effect_vignette, settings.effect_sharpen,
+                           settings.effect_dvd_bounce)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-t",f"{end-start:.6f}","-i",str(video)]
     layered = settings.visual == "Profesional"
     trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
@@ -723,6 +739,7 @@ class AutoShortApp:
         self.effect_hue = tk.BooleanVar(value=False)
         self.effect_vignette = tk.BooleanVar(value=True)
         self.effect_sharpen = tk.BooleanVar(value=True)
+        self.effect_dvd_bounce = tk.BooleanVar(value=True)
         self.interval = tk.StringVar(value="3")
         self.quality = tk.StringVar(value="Muy rápido")
         self.denoise = tk.BooleanVar(value=False)
@@ -812,6 +829,7 @@ class AutoShortApp:
             ttk.Checkbutton(controls,text=label,variable=var).grid(row=row,column=2,sticky="w",padx=12)
         combo(controls,6,"Perfil visual",self.visual,VISUAL_PROFILES)
         combo(controls,7,"Intensidad",self.intensity,tuple(VISUAL_INTENSITIES))
+        ttk.Checkbutton(controls,text="Logo flotante rebotador (cambia de color al chocar)",variable=self.effect_dvd_bounce).grid(row=10,column=2,sticky="w",padx=12)
         ttk.Checkbutton(controls,text="Vista previa antes/después",variable=self.compare).grid(row=8,column=0,columnspan=2,sticky="w")
         ttk.Checkbutton(controls,text="Eliminar silencios prolongados",variable=self.remove_silence).grid(row=9,column=0,columnspan=2,sticky="w",pady=(8,2))
         combo(controls,10,"Silencio mínimo (s)",self.silence_min,("0.6","0.8","1.0","1.5","2.0","3.0"))
@@ -900,7 +918,8 @@ class AutoShortApp:
                         silence_noise_db=float(self.silence_noise_db.get()),
                         silence_margin=float(self.silence_margin.get()),
                         silence_review=self.silence_review.get(),
-                        sound_effects=self.sound_effects.get())
+                        sound_effects=self.sound_effects.get(),
+                        effect_dvd_bounce=self.effect_dvd_bounce.get())
 
     def update_controls(self,busy,exporting=False):
         self.busy = busy
