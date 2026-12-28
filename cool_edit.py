@@ -74,10 +74,10 @@ class Options:
             raise ValueError("Resolución o intensidad no válida.")
         if min(self.video_start, self.music_start) < 0 or not 0 <= self.music_volume <= 0.5:
             raise ValueError("Inicio o volumen de música no válido.")
-        if self.mode not in ("Cool Edit", "Conversacional") or self.quality not in core.QUALITY_PROFILES:
+        if self.mode not in ("Cool Edit", "Conversacional", "Híbrido") or self.quality not in core.QUALITY_PROFILES:
             raise ValueError("Modo o calidad no válidos.")
         if self.mode == "Cool Edit" and self.subtitles:
-            raise ValueError("El SRT corresponde al modo conversacional; usa Título en Cool Edit.")
+            raise ValueError("El SRT corresponde al modo conversacional o híbrido; usa Título en Cool Edit.")
         if not self.license_note.strip():
             raise ValueError("Registra el permiso o licencia de la pista musical.")
 
@@ -395,6 +395,128 @@ def retime_srt(text, start, intervals, speed=1.2):
     return "\n\n".join(f"{i+1}\n{timecode(a)} --> {timecode(b)}\n{txt}" for i,(a,b,txt) in enumerate(cues))+"\n" if cues else ""
 
 
+def subtitle_ranges(text):
+    """Read only timings from an already retimed SRT."""
+    def seconds(value):
+        h,m,s,ms=map(int,re.split("[:,.]",value))
+        return h*3600+m*60+s+ms/1000
+    return [(seconds(a),seconds(b)) for a,b in re.findall(
+        r"(\d+:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d+:\d{2}:\d{2}[,.]\d{3})",text)]
+
+
+def hybrid_quiet_ranges(intervals, pauses, captions="", speed=1.2):
+    """Map acoustic pauses onto the rendered timeline; protect subtitle cues."""
+    mapped=[]
+    elapsed=0.
+    for a,b in intervals:
+        for lo,hi in pauses:
+            left,right=max(a,lo+.10),min(b,hi-.10)
+            if right>left:
+                mapped.append(((elapsed+left-a)/speed,(elapsed+right-a)/speed))
+        elapsed+=b-a
+    merged=[]
+    for a,b in sorted(mapped):
+        if merged and a<=merged[-1][1]+.001:
+            merged[-1]=(merged[-1][0],max(b,merged[-1][1]))
+        else:
+            merged.append((a,b))
+    for ca,cb in subtitle_ranges(captions):
+        lo,hi=max(0,ca-.10),cb+.10
+        pieces=[]
+        for a,b in merged:
+            if b<=lo or a>=hi:
+                pieces.append((a,b))
+            else:
+                if a<lo: pieces.append((a,lo))
+                if b>hi: pieces.append((hi,b))
+        merged=pieces
+    return [(round(a,6),round(b,6)) for a,b in merged if b-a>=.24]
+
+
+def plan_hybrid(rhythm,duration,fps,quiet,intensity):
+    """Beat accents on the existing dialogue timeline; no source jumps."""
+    spacing,zoom,ramp=PROFILES[intensity]
+    total=round(duration*fps)
+    plan=[]
+    for e in rhythm.events:
+        frame=round(e.time*fps)
+        if frame<1 or frame>=total-2:
+            continue
+        t=frame/fps
+        if not (e.beat or e.kind in ("kick","drop") or e.strength>=.70):
+            continue
+        gap=next(((a,b) for a,b in quiet if a<=t and t+.12<=b),None)
+        impact=e.kind=="drop"
+        # Drop gets a closer slot than an otherwise ordinary beat.
+        if plan and (frame-plan[-1]["frame"])/fps<spacing:
+            priority=(impact and plan[-1]["kind"]!="drop") or (gap and not plan[-1]["quiet"] and plan[-1]["kind"]!="drop")
+            if not priority:
+                continue
+            if len(plan)>1 and (frame-plan[-2]["frame"])/fps<spacing*.7:
+                continue
+            plan.pop()
+        amount=zoom*(1.25 if impact else .70) if gap else zoom*(.66 if impact else .36)
+        plan.append({"frame":frame,"time":round(t,6),"event_time":e.time,
+                     "kind":e.kind,"effect":"impact" if impact and gap else "zoom",
+                     "quiet":bool(gap),"zoom":round(amount,4),
+                     "glitch":bool(gap and intensity!="Suave" and (impact or e.kind=="snare"))})
+    ramps=[(a,b,ramp*.65) for a,b in quiet if b-a>=.38 and
+           any(a<=p["time"]<=b for p in plan)]
+    return plan,ramps
+
+
+def hybrid_video_filter(opt,info,plan,ramps,title=False):
+    """Smooth local time map, anchored at pause endpoints; effects on output FPS grid."""
+    fps=opt.fps
+    w,h=core.dimensions(info,"vertical",opt.resolution)
+    vf=[]
+    if ramps:
+        parts=[f"if(between(T,{a:.6f},{b:.6f}),{r*(b-a)/(2*math.pi):.8f}*sin(2*PI*(T-{a:.6f})/{b-a:.6f}),0)"
+               for a,b,r in ramps]
+        vf.append("setpts='(T+"+"+".join(parts)+")/TB'")
+    vf.append(f"fps={fps}")
+    if plan:
+        def pulse(p):
+            f=p["frame"]
+            return f"if(between(on,{f},{f+max(2,round(.32*fps))}),{p['zoom']:.4f}*exp(-(on-{f})/{fps*.10:.4f}),0)"
+        z="1+"+"+".join(pulse(p) for p in plan)
+        impacts=[p for p in plan if p["effect"]=="impact"]
+        def shake(axis):
+            if not impacts or opt.intensity=="Suave":
+                return ""
+            terms=[f"if(between(on,{p['frame']},{p['frame']+round(.13*fps)}),sin((on-{p['frame']})*2.4)*exp(-(on-{p['frame']})/{fps*.05:.4f}),0)" for p in impacts]
+            edge="iw" if axis=="x" else "ih"
+            return f"+min({edge}/2-{edge}/zoom/2,{edge}*.008)*("+"+".join(terms)+")"
+        vf.append(f"zoompan=z='{z}':x='iw/2-iw/zoom/2{shake('x')}':y='ih/2-ih/zoom/2{shake('y')}':d=1:s={w}x{h}:fps={fps}")
+        glitches=[p for p in plan if p["glitch"]]
+        def windows(items,length):
+            return "+".join(f"between(t,{p['time']:.6f},{p['time']+length:.6f})" for p in items)
+        if impacts:
+            vf.append(f"eq=brightness=.07:contrast=1.05:enable='{windows(impacts,.065)}'")
+            vf.append(f"tmix=frames=3:weights='1 2 3':enable='{windows(impacts,.12)}'")
+        if glitches:
+            vf.append(f"rgbashift=rh=3:bh=-3:enable='{windows(glitches,.10)}'")
+    if title and plan:
+        first=next((p for p in plan if p["kind"]=="drop"),plan[0])
+        t=first["time"]
+        vf.append(f"drawtext=fontfile='{font_file()}':textfile=title.txt:expansion=none:"
+                  f"fontsize={round(w*.06)}:fontcolor=white:borderw=2:bordercolor=black:"
+                  f"x=(w-tw)/2:y=h*.36:enable='between(t,{t:.6f},{t+1:.6f})'")
+    return ",".join(vf)
+
+
+def hybrid_music_volume(base,quiet):
+    """Smooth music lift in quiet passages; never mute/change the programme."""
+    target=min(.75,max(base,base*2.8))
+    if not quiet or target<=base:
+        return f"{base:.6f}"
+    pulses=[]
+    for a,b in quiet:
+        fade=min(.15,(b-a)/3)
+        pulses.append(f"if(between(t,{a:.6f},{b:.6f}),min(1,min((t-{a:.6f})/{fade:.6f},({b:.6f}-t)/{fade:.6f})),0)")
+    return f"{base:.6f}+{target-base:.6f}*("+"+".join(pulses)+")"
+
+
 def export_edit(ffmpeg, ffprobe, video, music, dest, opt, run=None, progress=lambda s:None):
     """Create one verified edit and a JSON audit sidecar. No overwrite."""
     opt.validate()
@@ -455,13 +577,15 @@ def export_edit(ffmpeg, ffprobe, video, music, dest, opt, run=None, progress=lam
                           max_cut_grid_error_ms=1000*max((abs(s.start_frame/opt.fps-s.event_time) for s in shots if s.event_time is not None),default=0))
         else:
             if not info["audio"]:
-                raise ValueError("El modo conversacional requiere audio original.")
+                raise ValueError("El modo conversacional o híbrido requiere audio original.")
             progress("Detectando silencios y preparando conversación…")
             length=min(source_available,opt.duration*1.2)
+            hybrid=opt.mode=="Híbrido"
             relative=core.detect_audio_pauses(ffmpeg,video,length,min_silence=1.0,start_at=opt.video_start)
             config=core.Settings("vertical",opt.resolution,False,False,False,3,"crop",
                 quality=opt.quality,visual="Natural",remove_silence=True,normalize_audio=True,
-                sound_effects=False,effect_dvd_bounce=False,original_pitch=False,kinetic_lines=False)
+                sound_effects=False,effect_dvd_bounce=False,original_pitch=False,kinetic_lines=False,
+                silence_keep=1.2 if hybrid else .25)
             intervals=core.align_intervals_to_frames(core.build_keep_intervals(length,relative,
                 config.silence_min,config.silence_keep,config.silence_margin),info["fps"])
             duration=core.kept_duration(intervals)/1.2
@@ -471,6 +595,7 @@ def export_edit(ffmpeg, ffprobe, video, music, dest, opt, run=None, progress=lam
                 config,[],clean,audio_pauses=relative,legacy_accents=False))
             core.verify_output(ffprobe,clean,info,config,core.kept_duration(intervals)/1.2)
             vf=f"fps={opt.fps}"
+            captions=""
             captions_source=Path(opt.subtitles).read_text(encoding="utf-8-sig") if opt.subtitles else ""
             if not captions_source:
                 sub=next((s for s in video_data["streams"]
@@ -479,16 +604,33 @@ def export_edit(ffmpeg, ffprobe, video, music, dest, opt, run=None, progress=lam
                     captions_source=run([ffmpeg,"-v","error","-i",str(video),"-map",f"0:{sub['index']}","-c:s","srt","-f","srt","-"]).decode("utf-8-sig","replace")
             if captions_source:
                 captions=retime_srt(captions_source,opt.video_start,intervals)
-                if captions:
-                    (tmp/"captions.srt").write_text(captions,encoding="utf-8")
-                    vf+=",subtitles=filename=captions.srt:force_style='FontSize=16,Outline=2,MarginV=22'"
-                    report["subtitles"]="retimed and burned"
+            bed_filter=f"volume={opt.music_volume}"
+            if hybrid:
+                progress("Sincronizando efectos Phonk con el diálogo conservado…")
+                # A separate low-energy scan also captures pauses too short to trim.
+                pauses=core.detect_audio_pauses(ffmpeg,video,length,min_silence=.30,start_at=opt.video_start)
+                quiet=hybrid_quiet_ranges(intervals,pauses,captions)
+                rhythm=analyze_music(ffmpeg,music,opt.music_start,min(duration,available),run)
+                accents,ramps=plan_hybrid(rhythm,duration,opt.fps,quiet,opt.intensity)
+                if opt.title: (tmp/"title.txt").write_text(opt.title[:100],encoding="utf-8")
+                vf=hybrid_video_filter(opt,info,accents,ramps,bool(opt.title))
+                bed_filter=("loudnorm=I=-15:TP=-2:LRA=11,aresample=48000,"
+                            f"volume='{hybrid_music_volume(opt.music_volume,quiet)}':eval=frame")
+                report.update(bpm=rhythm.bpm,events=[asdict(e) for e in rhythm.events],
+                              accents=accents,quiet_intervals=quiet,velocity_intervals=ramps,
+                              tempo_changes=rhythm.tempo_changes,transitions=rhythm.transitions,
+                              dialogue_preserved=True)
+            if captions:
+                (tmp/"captions.srt").write_text(captions,encoding="utf-8")
+                vf+=",subtitles=filename=captions.srt:force_style='FontSize=16,Outline=2,MarginV=22'"
+                report["subtitles"]="retimed and burned"
             preset,crf=core.QUALITY_PROFILES[opt.quality]
+            tail=f",apad=pad_dur=0.2,atrim=duration={duration:.9f}" if hybrid else ""
             progress("Mezclando voz, música y subtítulos…")
             run([ffmpeg,"-v","error","-y","-i",str(clean),"-ss",str(opt.music_start),"-i",str(music),
                  "-filter_complex",f"[0:a]aformat=sample_rates=48000:channel_layouts=stereo[voice];"
-                 f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={opt.music_volume}[bed];"
-                 "[voice][bed]amix=normalize=0:duration=first,alimiter=limit=.95:level=0:latency=1[a]",
+                 f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo,{bed_filter}[bed];"
+                 f"[voice][bed]amix=normalize=0:duration=first,alimiter=limit=.95:level=0:latency=1{tail}[a]",
                  "-map","0:v:0","-map","[a]","-vf",vf,"-c:v","libx264","-preset",preset,"-crf",str(crf),
                  "-threads","3","-c:a","aac","-b:a","192k","-t",f"{duration:.9f}","-movflags","+faststart",str(out)],cwd=tmp)
             report["kept_intervals"]=intervals
