@@ -599,7 +599,7 @@ def build_sound_effect_expression(duration):
             length=0.48
         expression="if(between(t,{:.3f},{:.3f}),{}, {})".format(
             event_start,event_start+length,sound,expression)
-    return expression.replace(",", r"\,")
+    return expression
 
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
@@ -614,7 +614,10 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
     use_sfx=bool(settings.sound_effects and info["audio"] and not compare)
     if use_sfx:
         expression=build_sound_effect_expression(end-start)
-        command += ["-f","lavfi","-t",f"{end-start:.6f}","-i","aevalsrc=exprs="+expression+":s=48000"]
+        # Quote the full expression so FFmpeg treats commas as math syntax,
+        # not as separators between filters/options.
+        command += ["-f","lavfi","-t",f"{end-start:.6f}","-i",
+                    "aevalsrc=exprs='"+expression+"':s=48000"]
     layered = settings.visual == "Profesional"
     trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
     if trim_silence:
