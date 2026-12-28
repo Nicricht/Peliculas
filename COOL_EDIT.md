@@ -172,9 +172,8 @@ modo que no desplaza las intervenciones siguientes. El SRT, cuando existe, se
 retima y sus intervalos se protegen además contra los efectos fuertes.
 
 En el modo Híbrido, además, el audio original de los personajes recibe
-acentos breves de tono: tres eventos cada diez segundos, separados por unos
-3,33 s, alternando grave y agudo (±3 semitonos). Se procesan fragmentos de
-0,82 s con FFmpeg y se recompone la pista para conservar la duración y la
+acentos breves de tono: un evento cada seis segundos, alternando grave y agudo (±5,5 semitonos).
+Se procesan fragmentos de 1 segundo con FFmpeg y se recompone la pista para conservar la duración y la
 sincronización; la música y los efectos sonoros no reciben estos cambios.
 Los tiempos y direcciones quedan registrados en `.edit.json`.
 
@@ -195,7 +194,7 @@ del diálogo cuando la pista musical es más corta.
 El editor musical abre ahora con intensidad **Intensa**. Se reforzaron los zooms,
 el shake, los flashes, el glitch, el motion blending y las rampas de velocidad.
 En el modo Híbrido, los cambios de tono del diálogo original son más notorios:
-tres acentos cada diez segundos, alternando grave/agudo, de 1 segundo y ±5,5
+un acento cada seis segundos, alternando grave/agudo, de 1 segundo y ±5,5
 semitonos. La música sube más durante las pausas.
 
 **Se conserva sin cambios el efecto sonoro de un segundo en bucle** del editor
