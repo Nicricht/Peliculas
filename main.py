@@ -800,6 +800,7 @@ class AutoShortApp:
         if not self.video.get().strip(): return
         if not self.output.get().strip(): self.output.set(str(Path(self.video.get().strip().strip(chr(34))).parent/"AutoShort_Output"))
         self.auto_export_after_plan=True
+        self.resume_after_plan=False
         self.create_plan()
     def resume(self):
         """Rebuild the plan, then resume only if the saved session matches exactly."""
@@ -823,6 +824,7 @@ class AutoShortApp:
         if not self.busy:
             self.cut_plan = []
             self.plan_key = None
+            self.resume_after_plan = False
             self.refresh()
             self.update_controls(False)
             self.count.set("Total: —    Creados: 0    Pendientes: —")
@@ -1214,6 +1216,7 @@ class AutoShortApp:
                     self.update_controls(False)
                 elif kind=="error":
                     self.auto_export_after_plan=False
+                    self.resume_after_plan=False
                     self.status.set("No se pudo completar la operación.")
                     self.detail.set(event[1][-500:])
                     self.update_controls(False)
