@@ -567,26 +567,24 @@ QUALITY_PROFILES = {
 
 
 def build_sound_effect_expression(duration):
-    """Twelve restrained cinematic accents, alternating every two seconds."""
-    # Low/mid-frequency synthetic design: braams, muted impacts, metallic
-    # resonances and atmospheric sweeps. No cartoon beeps or bright melodies.
+    """Ten stronger, restrained cinematic accents, one every two seconds."""
+    # Removed the rising tension sweep and descending transition per listening feedback.
+    # Remaining sounds are boosted while keeping soft envelopes and low/mid character.
     events = (
-        (2.0, 0.90, "0.12*(sin(2*PI*46*x)+0.34*sin(2*PI*92*x)+0.16*sin(2*PI*138*x))*exp(-4.0*x)"),
-        (4.0, 0.95, "0.075*(sin(2*PI*(72+38*x)*x)+0.28*sin(2*PI*72*x))*pow(max(0,sin(PI*x/0.95)),2)"),
-        (6.0, 0.80, "0.065*(sin(2*PI*110*x)+0.30*sin(2*PI*165*x)+0.18*sin(2*PI*220*x))*exp(-3.2*x)"),
-        (8.0, 0.90, "0.085*(sin(2*PI*38*x)+0.25*sin(2*PI*57*x))*exp(-3.0*x)"),
-        (10.0, 1.00, "0.07*(sin(2*PI*(180-105*x)*x)+0.24*sin(2*PI*(90-52*x)*x))*pow(max(0,sin(PI*x/1.00)),2)"),
-        (12.0, 0.85, "0.06*(sin(2*PI*55*x)+0.32*sin(2*PI*82.5*x)+0.14*sin(2*PI*110*x))*exp(-2.8*x)"),
-        (14.0, 0.95, "0.075*(sin(2*PI*42*x)+0.30*sin(2*PI*63*x)+0.12*sin(2*PI*126*x))*exp(-2.5*x)"),
-        (16.0, 0.90, "0.055*(sin(2*PI*(95+65*x)*x)+0.22*sin(2*PI*95*x))*pow(max(0,sin(PI*x/0.90)),2)"),
-        (18.0, 0.85, "0.07*(sin(2*PI*58*x)+0.25*sin(2*PI*116*x)+0.12*sin(2*PI*174*x))*exp(-3.4*x)"),
-        (20.0, 1.00, "0.06*(sin(2*PI*(155-82*x)*x)+0.20*sin(2*PI*(77-41*x)*x))*exp(-2.2*x)"),
-        (22.0, 0.90, "0.08*(sin(2*PI*36*x)+0.26*sin(2*PI*54*x)+0.10*sin(2*PI*108*x))*exp(-3.0*x)"),
-        (24.0, 0.85, "0.06*(sin(2*PI*68*x)+0.24*sin(2*PI*102*x)+0.12*sin(2*PI*136*x))*exp(-2.7*x)"),
+        (2.0, 0.90, "0.24*(sin(2*PI*46*x)+0.34*sin(2*PI*92*x)+0.16*sin(2*PI*138*x))*exp(-4.0*x)"),
+        (4.0, 0.95, "0.15*(sin(2*PI*(72+38*x)*x)+0.28*sin(2*PI*72*x))*pow(max(0,sin(PI*x/0.95)),2)"),
+        (6.0, 0.80, "0.13*(sin(2*PI*110*x)+0.30*sin(2*PI*165*x)+0.18*sin(2*PI*220*x))*exp(-3.2*x)"),
+        (8.0, 0.90, "0.17*(sin(2*PI*38*x)+0.25*sin(2*PI*57*x))*exp(-3.0*x)"),
+        (10.0, 0.85, "0.12*(sin(2*PI*55*x)+0.32*sin(2*PI*82.5*x)+0.14*sin(2*PI*110*x))*exp(-2.8*x)"),
+        (12.0, 0.95, "0.15*(sin(2*PI*42*x)+0.30*sin(2*PI*63*x)+0.12*sin(2*PI*126*x))*exp(-2.5*x)"),
+        (14.0, 0.85, "0.14*(sin(2*PI*58*x)+0.25*sin(2*PI*116*x)+0.12*sin(2*PI*174*x))*exp(-3.4*x)"),
+        (16.0, 0.90, "0.12*(sin(2*PI*95*x)+0.22*sin(2*PI*190*x))*exp(-3.0*x)"),
+        (18.0, 0.90, "0.16*(sin(2*PI*36*x)+0.26*sin(2*PI*54*x)+0.10*sin(2*PI*108*x))*exp(-3.0*x)"),
+        (20.0, 0.85, "0.12*(sin(2*PI*68*x)+0.24*sin(2*PI*102*x)+0.12*sin(2*PI*136*x))*exp(-2.7*x)"),
     )
     terms = []
     for start, length, sound in events:
-        x = "mod(t-{:.3f},24)".format(start)
+        x = "mod(t-{:.3f},20)".format(start)
         waveform = sound.format(x=x)
         terms.append("(gte(t,{start:.3f})*between({x},0,{length:.3f})*{wave})".format(
             start=start, x=x, length=length, wave=waveform))
