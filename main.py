@@ -890,7 +890,7 @@ class AutoShortApp:
         self.pause_button=ttk.Button(row,text="Pausar",command=self.pause,state="disabled"); self.pause_button.pack(side="left",padx=6)
         self.cancel_button=ttk.Button(row,text="Cancelar",command=self.cancel,state="disabled"); self.cancel_button.pack(side="left")
         ttk.Button(row,text="Abrir salida",command=self.open_output).pack(side="right")
-        ttk.Button(outer,text="Edición musical: Cool Edit / Conversacional",command=self.open_music_editor).pack(anchor="w",pady=(0,4))
+        ttk.Button(outer,text="Edición musical: Híbrido / Cool Edit / Conversacional",command=self.open_music_editor).pack(anchor="w",pady=(0,4))
         ttk.Label(outer,textvariable=self.count,style="Count.TLabel").pack(anchor="w",pady=(4,0))
         ttk.Progressbar(outer,variable=self.progress,maximum=100).pack(fill="x",pady=5)
         ttk.Label(outer,textvariable=self.status,wraplength=900).pack(anchor="w")
