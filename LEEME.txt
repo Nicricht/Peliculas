@@ -298,3 +298,8 @@ Los efectos sintéticos automáticos ahora alternan seis diseños: barrido ascen
 
 
 La programación de efectos de sonido se realiza desde el segundo 3 del Short y se repite cada 2 segundos, alternando los seis diseños de tono.
+
+
+### Sonido cinematográfico
+
+Los efectos automáticos utilizan ahora capas de tonos armónicos con envolventes suaves: barrido cálido, impacto de subgrave, acorde brillante, acento agudo suavizado, barrido descendente y textura armónica. Se evita el carácter de pitido puro de la versión anterior. La secuencia sigue comenzando en el segundo 2 y alterna un efecto cada 2 segundos. Son sonidos sintéticos originales, no muestras de películas ni música comercial.
