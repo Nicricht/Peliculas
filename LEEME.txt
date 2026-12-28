@@ -295,3 +295,20 @@ Tras actualizar desde una versión anterior, selecciona GENERAR SHORTS y preferi
 
 Pruebas: `py -m unittest -v test_autoshort` con FFmpeg y FFprobe disponibles.
 
+
+
+
+## Edición del audio original y detalles cinéticos (versión 20)
+
+- En Opciones avanzadas, «Graves/agudos del audio original» aplica dos acentos
+  de tono: -3 y +3 semitonos, de hasta 1,4 s, aproximadamente al primer y
+  segundo tercio de la duración final. El resto conserva el tono original.
+  Se puede desactivar. Los clips de menos de 4 s conservan el tono original.
+- La aceleración de imagen y audio es de 1,20×, aplicada una sola vez después
+  de concatenar los intervalos conservados. El tono de los efectos sonoros,
+  el archivo FLAC y su bucle existente no se modifican.
+- «Líneas y detalles cinéticos» añade marcas de borde y destellos escalonados
+  al vídeo vertical. Se puede desactivar independientemente.
+- Para revisar los acentos, exporta un Short nuevo (usa una carpeta nueva
+  si la exportación anterior tiene un manifiesto de otra versión).
+- Utiliza material propio o para el que tengas autorización de edición.
