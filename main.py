@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 12
+RENDER_VERSION = 13
 
 
 def find_executable(name):
@@ -526,7 +526,7 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         # Short warm flash at 6,12,18... to create a third distinct visual beat.
         filters.append("drawbox=x=0:y=0:w=iw:h=ih:color=0xFFB000@0.28:t=fill:enable='gte(t,6)*lt(mod(t-6,6),0.12)'")
     if like_heart and output_format == "vertical":
-        # Heart sits in the right-side interaction rail used by vertical Shorts.
+        # Floating heart only: transparent background, no label. Pop/bounce three times per Short.
         symbol_fonts = [
             Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "seguisym.ttf",
             Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "arial.ttf",
@@ -537,10 +537,17 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         if symbol_font is None:
             raise RuntimeError("No se encontró una fuente compatible para el corazón.")
         symbol_file = str(symbol_font).replace("\\", "/").replace(":", r"\:")
-        # Solid dark badge and frame-relative drawtext coordinates (main_w/main_h).
-        filters.append("drawbox=x=iw*0.835:y=ih*0.385:w=iw*0.145:h=ih*0.125:color=black@0.78:t=fill")
-        filters.append("drawtext=fontfile='{}':text='♥':fontsize={}:fontcolor=0xFF315B:borderw=3:bordercolor=white@0.95:shadowcolor=black@0.9:shadowx=3:shadowy=3:x='main_w*0.875':y='main_h*0.395'".format(symbol_file, max(42, round(h*0.078))))
-        filters.append("drawtext=fontfile='{}':text='ME GUSTA':fontsize={}:fontcolor=white:borderw=2:bordercolor=black:x='main_w*0.842':y='main_h*0.485'".format(symbol_file, max(14, round(h*0.018))))
+        heart_size = max(54, round(h * 0.105))
+        pop_times = (max(0.5, (end-start)*0.25), max(0.5, (end-start)*0.50), max(0.5, (end-start)*0.75))
+        for pop in pop_times:
+            finish = pop + 0.95
+            alpha = f"if(between(t,{pop:.3f},{finish:.3f}),min(1,(t-{pop:.3f})/0.10)*min(1,({finish:.3f}-t)/0.18),0)"
+            bounce_y = f"main_h*0.40-abs(sin(PI*(t-{pop:.3f})/0.48)*main_h*0.035)"
+            filters.append(
+                "drawtext=fontfile='{}':text='♥':fontsize={}:fontcolor=0xFF315B:borderw=2:bordercolor=white@0.9:shadowcolor=black@0.55:shadowx=2:shadowy=3:x='main_w*0.875':y='{}':alpha='{}':enable='between(t,{:.3f},{:.3f})'".format(
+                    symbol_file, heart_size, bounce_y, alpha, pop, finish
+                )
+            )
     if dvd_bounce:
         # Original AUTO wordmark, not the copyrighted DVD screensaver logo.
         speed = 210.0
