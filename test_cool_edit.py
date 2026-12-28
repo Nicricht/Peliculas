@@ -108,6 +108,24 @@ class OtherTests(unittest.TestCase):
         self.assertIn("00:00:04,167 --> 00:00:05,167",result)
         self.assertIn("Adiós",result)
 
+    def test_hybrid_quiet_mapping_protects_captions(self):
+        quiet=ce.hybrid_quiet_ranges([(0,2),(4,7)],[(1,5)],
+                   "1\n00:00:01,500 --> 00:00:01,900\nVoz")
+        self.assertTrue(quiet)
+        self.assertTrue(all(b<=1.4 or a>=2.0 for a,b in quiet),quiet)
+        self.assertTrue(all(a>=0 and b<=5/1.2 for a,b in quiet))
+
+    def test_hybrid_beat_plan_has_safe_ramps(self):
+        rhythm=ce.Rhythm(120,(ce.Event(.5,1,"kick",True),ce.Event(2,1,"drop",True),
+                             ce.Event(4,1,"drop",True)),())
+        plan,ramps=ce.plan_hybrid(rhythm,6,30,[(1.6,3)],"Equilibrada")
+        self.assertEqual([p["frame"] for p in plan],[15,60,120])
+        self.assertEqual([p["effect"] for p in plan],["zoom","impact","zoom"])
+        self.assertEqual(len(ramps),1)
+        self.assertEqual(ramps[0][:2],(1.6,3))
+        self.assertFalse(plan[-1]["quiet"])
+        self.assertFalse(ce.plan_hybrid(ce.Rhythm(0,(),()),6,30,[],"Suave")[0])
+
     def test_license_and_validation(self):
         with self.assertRaises(ValueError): ce.Options().validate()
         with self.assertRaises(ValueError): ce.Options(license_note="own",fps=25).validate()
@@ -167,6 +185,38 @@ class IntegrationTests(unittest.TestCase):
         self.assertGreater(len(report["kept_intervals"]),1)
         self.assertLess(report["duration"],6)
         self.assertTrue(dest.is_file())
+
+    def test_hybrid_exports_dialogue_music_effects_and_subtitles(self):
+        srt=self.root/"hybrid.srt"
+        srt.write_text("1\n00:00:00,300 --> 00:00:01,500\nAntes\n\n2\n00:00:04,300 --> 00:00:05,500\nDespués",encoding="utf8")
+        opt=ce.Options(duration=7,resolution="720",mode="Híbrido",intensity="Intensa",
+                       license_note="Test propio",subtitles=str(srt),title="TEST")
+        dest=self.root/"hybrid.mp4"
+        report=ce.export_edit("ffmpeg","ffprobe",self.source,self.music,dest,opt)
+        self.assertTrue(report["dialogue_preserved"])
+        self.assertEqual(report["subtitles"],"retimed and burned")
+        self.assertGreater(len(report["accents"]),0)
+        self.assertTrue(report["quiet_intervals"])
+        self.assertTrue(report["velocity_intervals"])
+        self.assertTrue(any(p["quiet"] for p in report["accents"]))
+        self.assertGreater(len(report["kept_intervals"]),1)
+        self.assertLess(report["verified_format"]["av_difference"],.075)
+        # Both the original diagnostic 440-Hz tone and rhythmic 65-Hz bed survive.
+        raw=self.run_cmd(["ffmpeg","-v","error","-i",str(dest),"-t","1.5","-vn","-ac","1","-ar","22050","-f","f32le","-"])
+        x=np.frombuffer(raw,dtype="<f4")
+        spec=np.abs(np.fft.rfft(x*np.hanning(len(x))))
+        freq=np.fft.rfftfreq(len(x),1/22050)
+        self.assertGreater(float(spec[(freq>430)&(freq<450)].max()),1)
+        self.assertGreater(float(spec[(freq>45)&(freq<90)].max()),.1)
+
+    def test_hybrid_keeps_audio_after_short_music(self):
+        opt=ce.Options(duration=7,resolution="720",mode="Híbrido",
+                       music_start=6,license_note="Test propio")
+        dest=self.root/"hybrid_short_music.mp4"
+        report=ce.export_edit("ffmpeg","ffprobe",self.source,self.music,dest,opt)
+        self.assertGreater(report["duration"],4.5)
+        self.assertTrue(report["dialogue_preserved"])
+        self.assertLess(report["verified_format"]["av_difference"],.075)
 
     def test_each_effect_renders(self):
         info=ce.core.probe_media("ffprobe",self.source)
