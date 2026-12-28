@@ -652,7 +652,7 @@ def export_edit(ffmpeg, ffprobe, video, music, dest, opt, run=None, progress=lam
                 quiet=hybrid_quiet_ranges(intervals,pauses,captions)
                 rhythm=analyze_music(ffmpeg,music,opt.music_start,min(duration,available),run)
                 accents,ramps=plan_hybrid(rhythm,duration,opt.fps,quiet,opt.intensity)
-                pitch_graph,pitch_events=voice_pitch_filter(duration,effect_length=1.0,semitones=5.5)
+                pitch_graph,pitch_events=voice_pitch_filter(duration,interval=6.0,count=1,effect_length=1.0,semitones=5.5)
                 if opt.title: (tmp/"title.txt").write_text(opt.title[:100],encoding="utf-8")
                 vf=hybrid_video_filter(opt,info,accents,ramps,bool(opt.title))
                 bed_filter=("loudnorm=I=-15:TP=-2:LRA=11,aresample=48000,"
@@ -661,7 +661,7 @@ def export_edit(ffmpeg, ffprobe, video, music, dest, opt, run=None, progress=lam
                               accents=accents,quiet_intervals=quiet,velocity_intervals=ramps,
                               tempo_changes=rhythm.tempo_changes,transitions=rhythm.transitions,
                               dialogue_preserved=True,voice_pitch_events=pitch_events,
-                              voice_pitch_policy="3 cambios cada 10 s, alternando grave/agudo, audio original")
+                              voice_pitch_policy="1 cambio cada 6 s, alternando grave/agudo, audio original")
             if captions:
                 (tmp/"captions.srt").write_text(captions,encoding="utf-8")
                 vf+=",subtitles=filename=captions.srt:force_style='FontSize=16,Outline=2,MarginV=22'"
