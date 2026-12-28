@@ -303,3 +303,8 @@ La programación de efectos de sonido se realiza desde el segundo 3 del Short y 
 ### Sonido cinematográfico
 
 Los efectos automáticos utilizan ahora capas de tonos armónicos con envolventes suaves: barrido cálido, impacto de subgrave, acorde brillante, acento agudo suavizado, barrido descendente y textura armónica. Se evita el carácter de pitido puro de la versión anterior. La secuencia sigue comenzando en el segundo 2 y alterna un efecto cada 2 segundos. Son sonidos sintéticos originales, no muestras de películas ni música comercial.
+
+
+### Perfil sonoro sobrio/cinematográfico
+
+La paleta de efectos evita pitidos agudos, arpegios brillantes y timbres de videojuego. Usa acentos sintéticos de baja frecuencia, impactos suaves y barridos descendentes, con ataques y colas graduales. La secuencia mantiene un evento cada 2 segundos. Estos efectos son recursos de edición y no garantizan evitar reclamaciones de derechos de autor.
