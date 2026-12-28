@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 16
+RENDER_VERSION = 17
 
 
 def find_executable(name):
@@ -493,6 +493,8 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
     else:
         filters.append(f"scale={w}:{h}:flags=lanczos")
     filters.append("setsar=1")
+    # Speed up the complete visual stream by 20 percent.
+    filters.append("setpts=PTS/1.20")
     if mirror:
         filters.append("hflip")
     times = effect_times(start,end,interval,scenes)
@@ -614,7 +616,7 @@ QUALITY_PROFILES = {
 def mixed_audio_graph(source, normalize, duration):
     """Mix the programme with the approved one-second sound cue, repeated every second."""
     fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
-    programme = f"{source}{fmt}"
+    programme = f"{source}{fmt},atempo=1.20"
     if normalize:
         programme += f",loudnorm=I=-16:TP=-1.5:LRA=11,{fmt}"
     # Repeat the first second of the approved cue exactly once per second.
@@ -643,7 +645,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         intervals=align_intervals_to_frames(intervals,info.get('fps','30'))
     # Effects are generated on the FINAL timeline. If silence removal shortens
     # the clip, the SFX source must have that shortened duration too.
-    output_audio_duration = sum(b-a for a,b in intervals) if intervals else end-start
+    output_audio_duration = (sum(b-a for a,b in intervals) if intervals else end-start) / 1.20
     use_sfx=bool(settings.sound_effects and info["audio"] and not compare and output_audio_duration > 2.0)
     if use_sfx:
         if not SFX_ASSET.is_file():
@@ -655,7 +657,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         for index,(a,b) in enumerate(intervals):
             parts.append("[0:{}]trim=start={:.6f}:end={:.6f},setpts=PTS-STARTPTS[v{}]".format(info.get("video_index"),a,b,index))
             fade=min(0.01,(b-a)/4)
-            audio_filter=("atrim=start={:.6f}:end={:.6f},asetpts=PTS-STARTPTS,"
+            audio_filter=("atrim=start={:.6f}:end={:.6f},asetpts=PTS-STARTPTS,atempo=1.20,"
                           "afade=t=in:st=0:d={:.6f},afade=t=out:st={:.6f}:d={:.6f}")
             parts.append("[0:a:0]{}[a{}]".format(
                 audio_filter.format(a,b,fade,max(0.0,b-a-fade),fade),index))
@@ -671,7 +673,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         if use_sfx:
             parts.append(mixed_audio_graph("[acat]", settings.normalize_audio, output_audio_duration))
         elif settings.normalize_audio:
-            parts.append("[acat]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[aout]")
+            parts.append("[acat]atempo=1.20,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[aout]")
         command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[aout]" if use_sfx or settings.normalize_audio else "[acat]"]
     elif compare:
         before = make_video_filter(info, settings.output_format, settings.resolution,
@@ -1185,7 +1187,7 @@ class AutoShortApp:
                 recorded = completed_files.get(str(index+1))
                 if recorded and Path(recorded).name == recorded and (output/recorded).is_file():
                     try:
-                        verify_output(self.ffprobe,output/recorded,info,settings,expected_duration)
+                        verify_output(self.ffprobe,output/recorded,info,settings,expected_duration / 1.20)
                         completed += 1
                         self.events.put(("progress",completed,total,recorded))
                         continue
@@ -1204,7 +1206,7 @@ class AutoShortApp:
                 cmd=render_command(self.ffmpeg,video,info,a,b,settings,scenes,temp,anchors,metrics,audio_pauses=clip_pauses if info["audio"] and settings.remove_silence else None)
                 self.events.put(("status",f"Exportando Short {index+1} de {total}"))
                 self.execute_export(cmd,lambda t:self.events.put(("rendering",100*(completed+max(0,min(t/(b-a),.99)))/total)))
-                verify_output(self.ffprobe,temp,info,settings,expected_duration)
+                verify_output(self.ffprobe,temp,info,settings,expected_duration / 1.20)
                 if self.cancel_requested.is_set():
                     raise InterruptedError
                 try:
