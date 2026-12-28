@@ -505,6 +505,44 @@ def hybrid_video_filter(opt,info,plan,ramps,title=False):
     return ",".join(vf)
 
 
+def voice_pitch_filter(duration, interval=10.0, count=3, effect_length=.82, semitones=3.0):
+    """Brief pitch shifts on the ORIGINAL dialogue: 3 events per 10 s, alternating low/high."""
+    if not math.isfinite(duration) or duration <= 0 or interval <= 0 or count <= 0:
+        raise ValueError("Duración y frecuencia de cambios de voz no válidas.")
+    events=[]
+    step=interval/count
+    t=.80
+    while t < duration:
+        end=min(duration,t+effect_length)
+        if end-t >= .12:
+            semitones_now = -abs(semitones) if len(events)%2==0 else abs(semitones)
+            events.append({"start":round(t,4),"end":round(end,4),
+                           "semitones":semitones_now,
+                           "direction":"grave" if semitones_now<0 else "agudo"})
+        t += step
+    boundaries={0.0,float(duration)}
+    for e in events:
+        boundaries.add(e["start"]); boundaries.add(e["end"])
+    points=sorted(boundaries)
+    parts=[]
+    labels=[]
+    for i,(a,b) in enumerate(zip(points,points[1:])):
+        if b-a < .005:
+            continue
+        active=next((e for e in events if e["start"] <= a+.0001 and e["end"] >= b-.0001),None)
+        label=f"vp{i}"
+        filters=[f"atrim=start={a:.6f}:end={b:.6f}","asetpts=PTS-STARTPTS"]
+        if active:
+            factor=2**(active["semitones"]/12)
+            filters += [f"asetrate=48000*{factor:.9f}","aresample=48000",
+                        f"atempo={1/factor:.9f}"]
+        filters.append("aformat=sample_rates=48000:channel_layouts=stereo")
+        parts.append(f"[voice_in]{','.join(filters)}[{label}]")
+        labels.append(f"[{label}]")
+    graph=";".join(parts)+";"+"".join(labels)+f"concat=n={len(labels)}:v=0:a=1[voice]"
+    return graph,events
+
+
 def hybrid_music_volume(base,quiet):
     """Smooth music lift in quiet passages; never mute/change the programme."""
     target=min(.75,max(base,base*2.8))
@@ -605,13 +643,15 @@ def export_edit(ffmpeg, ffprobe, video, music, dest, opt, run=None, progress=lam
             if captions_source:
                 captions=retime_srt(captions_source,opt.video_start,intervals)
             bed_filter=f"volume={opt.music_volume}"
+            pitch_graph=""
             if hybrid:
-                progress("Sincronizando efectos Phonk con el diálogo conservado…")
+                progress("Sincronizando efectos Phonk y cambios de tono en las voces originales…")
                 # A separate low-energy scan also captures pauses too short to trim.
                 pauses=core.detect_audio_pauses(ffmpeg,video,length,min_silence=.30,start_at=opt.video_start)
                 quiet=hybrid_quiet_ranges(intervals,pauses,captions)
                 rhythm=analyze_music(ffmpeg,music,opt.music_start,min(duration,available),run)
                 accents,ramps=plan_hybrid(rhythm,duration,opt.fps,quiet,opt.intensity)
+                pitch_graph,pitch_events=voice_pitch_filter(duration)
                 if opt.title: (tmp/"title.txt").write_text(opt.title[:100],encoding="utf-8")
                 vf=hybrid_video_filter(opt,info,accents,ramps,bool(opt.title))
                 bed_filter=("loudnorm=I=-15:TP=-2:LRA=11,aresample=48000,"
@@ -619,7 +659,8 @@ def export_edit(ffmpeg, ffprobe, video, music, dest, opt, run=None, progress=lam
                 report.update(bpm=rhythm.bpm,events=[asdict(e) for e in rhythm.events],
                               accents=accents,quiet_intervals=quiet,velocity_intervals=ramps,
                               tempo_changes=rhythm.tempo_changes,transitions=rhythm.transitions,
-                              dialogue_preserved=True)
+                              dialogue_preserved=True,voice_pitch_events=pitch_events,
+                              voice_pitch_policy="3 cambios cada 10 s, alternando grave/agudo, audio original")
             if captions:
                 (tmp/"captions.srt").write_text(captions,encoding="utf-8")
                 vf+=",subtitles=filename=captions.srt:force_style='FontSize=16,Outline=2,MarginV=22'"
@@ -628,8 +669,9 @@ def export_edit(ffmpeg, ffprobe, video, music, dest, opt, run=None, progress=lam
             tail=f",apad=pad_dur=0.2,atrim=duration={duration:.9f}" if hybrid else ""
             progress("Mezclando voz, música y subtítulos…")
             run([ffmpeg,"-v","error","-y","-i",str(clean),"-ss",str(opt.music_start),"-i",str(music),
-                 "-filter_complex",f"[0:a]aformat=sample_rates=48000:channel_layouts=stereo[voice];"
-                 f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo,{bed_filter}[bed];"
+                 "-filter_complex",(f"[0:a]asplit=1[voice_in];{pitch_graph};"
+                 if hybrid else "[0:a]aformat=sample_rates=48000:channel_layouts=stereo[voice];")
+                 +f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo,{bed_filter}[bed];"
                  f"[voice][bed]amix=normalize=0:duration=first,alimiter=limit=.95:level=0:latency=1{tail}[a]",
                  "-map","0:v:0","-map","[a]","-vf",vf,"-c:v","libx264","-preset",preset,"-crf",str(crf),
                  "-threads","3","-c:a","aac","-b:a","192k","-t",f"{duration:.9f}","-movflags","+faststart",str(out)],cwd=tmp)
