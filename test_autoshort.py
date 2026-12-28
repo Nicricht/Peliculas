@@ -1,3 +1,8 @@
+import array
+import math
+import subprocess
+import json
+import hashlib
 import shutil
 import tempfile
 import unittest
@@ -33,19 +38,10 @@ class PlanningTests(unittest.TestCase):
 
 
 class SoundEffectTests(unittest.TestCase):
-    def test_ten_boosted_cinematic_effects_repeat_every_two_seconds(self):
-        expression=main.build_sound_effect_expression(240)
-        self.assertIn("mod(t-2.000,20)",expression)
-        self.assertIn("mod(t-20.000,20)",expression)
-        self.assertEqual(expression.count("between("), 10)
-        self.assertIn("0.24*(sin(2*PI*46*", expression)
-        self.assertIn("0.17*(sin(2*PI*38*", expression)
-        self.assertNotIn("mod(t-14.000,24)", expression)
-        self.assertNotIn("mod(t-18.000,24)", expression)
-        self.assertLess(len(expression), 6000)
-        self.assertNotIn("PI*46*x", expression)
-        self.assertNotIn("PI*110*x", expression)
-        self.assertIn("mod(t-2.000,20)", expression)
+    def test_demo_asset_is_present_and_unchanged(self):
+        self.assertTrue(main.SFX_ASSET.is_file())
+        self.assertEqual(hashlib.sha256(main.SFX_ASSET.read_bytes()).hexdigest(),
+                         "eabd425ae7f871d538672ebc2f01743a83359617f6bce930ab4fc49784edbf50")
 
 class ResumeSessionTests(unittest.TestCase):
     def test_matching_manifest_allows_resume(self):
@@ -58,7 +54,7 @@ class ResumeSessionTests(unittest.TestCase):
             settings=main.Settings("vertical","720",False,True,True,3,"crop")
             plan=[(0.0,60.0),(60.0,120.0)]
             manifest=main.export_manifest_path(video,output)
-            manifest.write_text(__import__("json").dumps(main.export_session_data(video,plan,settings)),encoding="utf-8")
+            manifest.write_text(__import__("json").dumps({"session":main.export_session_data(video,plan,settings),"completed":{}}),encoding="utf-8")
             self.assertTrue(main.matching_export_session(video,output,plan,settings))
 
     def test_changed_settings_reject_resume(self):
@@ -72,8 +68,56 @@ class ResumeSessionTests(unittest.TestCase):
             changed=main.Settings("vertical","1080",False,True,True,3,"crop")
             plan=[(0.0,60.0)]
             main.export_manifest_path(video,output).write_text(
-                __import__("json").dumps(main.export_session_data(video,plan,original)),encoding="utf-8")
+                __import__("json").dumps({"session":main.export_session_data(video,plan,original),"completed":{}}),encoding="utf-8")
             self.assertFalse(main.matching_export_session(video,output,plan,changed))
+
+    def test_old_renderer_session_rejects_resume(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            video=root/"source.mp4"
+            video.write_bytes(b"source")
+            settings=main.Settings("original","720",False,False,False,5,"crop")
+            plan=[(0,60)]
+            legacy=main.export_session_data(video,plan,settings)
+            legacy.pop("render_version")
+            main.export_manifest_path(video,root).write_text(json.dumps(legacy),encoding="utf-8")
+            self.assertFalse(main.matching_export_session(video,root,plan,settings))
+
+    def test_worker_does_not_reuse_unrecorded_old_mp4_after_interruption(self):
+        import queue
+        import threading
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            video=root/"source.mp4"
+            video.write_bytes(b"source")
+            settings=main.Settings("original","720",False,False,False,5,"crop",
+                                   remove_silence=False,visual="Sin mejora")
+            plan=[(0,3),(3,6)]
+            info={"audio":True,"fps":"12/1"}
+            old=root/"source_short_002.mp4"
+            old.write_bytes(b"old")
+            app=SimpleNamespace(ffmpeg="ffmpeg",ffprobe="ffprobe",events=queue.Queue(),
+                                cancel_requested=threading.Event(),pause_requested=threading.Event())
+            rendered=[]
+            def execute(command, callback):
+                path=Path(command[-1])
+                path.write_bytes(b"new")
+                rendered.append(path.name)
+                if len(rendered)==1:
+                    app.pause_requested.set()
+            app.execute_export=execute
+            with patch.object(main,"render_command",side_effect=lambda *a,**kw:[str(a[7])]), \
+                 patch.object(main,"verify_output"):
+                main.AutoShortApp.export_worker(app,video,root,plan,info,[],settings)
+                self.assertEqual(rendered,["source_short_001.partial.mp4"])
+                self.assertEqual(old.read_bytes(),b"old")
+                app.pause_requested.clear()
+                main.AutoShortApp.export_worker(app,video,root,plan,info,[],settings)
+                self.assertEqual(rendered,["source_short_001.partial.mp4","source_short_002.partial.mp4"])
+                self.assertEqual(old.read_bytes(),b"new")
+                main.AutoShortApp.export_worker(app,video,root,plan,info,[],settings)
+                self.assertEqual(len(rendered),2)
 
     def test_missing_manifest_rejects_resume(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -162,7 +206,8 @@ class SilenceRemovalTests(unittest.TestCase):
         self.assertIn("trim=start=0.000000:end=2.250000",graph)
         self.assertIn("atrim=start=0.000000:end=2.250000",graph)
         self.assertIn("concat=n=2:v=1:a=1",graph)
-        self.assertIn("[acat]",command)
+        self.assertIn("[acat][effects]amix",graph)
+        self.assertIn("[aout]",command)
 
 class VisualTests(unittest.TestCase):
     def test_adaptive_conservative(self):
@@ -274,6 +319,43 @@ class IntegrationTests(unittest.TestCase):
                                         audio_pauses=clip_pauses)
             main.run_capture(command)
             main.verify_output("ffprobe",output,info,settings,main.kept_duration(keep))
+
+    def test_real_demo_effects_in_export_and_repeat(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder=Path(folder)
+            source=folder/"source clip.mp4"
+            main.run_capture(["ffmpeg","-v","error","-y","-f","lavfi","-i",
+                              "color=s=160x90:r=12:d=28","-f","lavfi","-i",
+                              "sine=frequency=440:sample_rate=44100:duration=28",
+                              "-c:v","libx264","-c:a","aac","-ac","2",str(source)])
+            info=main.probe_media("ffprobe",source)
+            settings=main.Settings("original","720",False,False,False,5,"crop",
+                                   quality="Muy rápido",visual="Sin mejora",remove_silence=False)
+            from dataclasses import replace
+            def export(name, configuration, pauses=None):
+                out=folder/name
+                main.run_capture(main.render_command("ffmpeg",source,info,1,26,configuration,[],out,
+                                                     audio_pauses=pauses))
+                main.verify_output("ffprobe",out,info,configuration,22 if pauses else 25)
+                return out
+            def samples(path):
+                pcm=subprocess.check_output(["ffmpeg","-v","error","-i",str(path),"-vn",
+                                             "-ac","1","-ar","44100","-f","s16le","-"])
+                return array.array("h",pcm)
+            on=samples(export("on.mp4",settings))
+            off=samples(export("off.mp4",replace(settings,sound_effects=False)))
+            def difference(a,b):
+                delta=[x-y for x,y in zip(on[int(a*44100):int(b*44100)],off[int(a*44100):int(b*44100)])]
+                return math.sqrt(sum(v*v for v in delta)/len(delta))
+            self.assertLess(difference(.3,1.5),150)
+            self.assertLess(difference(3.2,3.8),150)
+            for t in range(2,25,2):
+                self.assertGreater(difference(t+.08,t+.8),750, t)
+            self.assertGreater(max(abs(v) for v in on),max(abs(v) for v in off)*1.5)
+            self.assertLess(max(abs(v) for v in on),32767)
+            export("layered-normalized.mp4",replace(settings,visual="Profesional",normalize_audio=True))
+            export("trimmed-normalized.mp4",replace(settings,remove_silence=True,silence_margin=0,
+                   silence_keep=0,normalize_audio=True), [(5,8)])
 
     def test_silent_video(self):
         with tempfile.TemporaryDirectory() as folder:

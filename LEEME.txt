@@ -287,34 +287,10 @@ La ventana principal incluye **REANUDAR EXPORTACIÓN**. Selecciona el mismo víd
 **Importante:** usa la misma carpeta de salida y no cambies duración, modo de corte, efectos, resolución ni otros ajustes entre cancelar y reanudar. Los Shorts anteriores se conservan cuando el archivo está completo y validado.
 
 
-### Efectos de sonido automáticos
+### Efectos de sonido cinematográficos
 
-AutoShort puede mezclar efectos sintéticos originales generados localmente por FFmpeg, sin descargar muestras ni instalar paquetes adicionales. La opción **Efectos de sonido automáticos variados** viene activada por defecto y alterna whoosh, impacto suave, tono digital y toque percusivo cada 2 segundos, alternando los tipos de efecto. Se mezclan a volumen moderado con la pista existente y se limitan los picos. Se pueden desactivar desde la interfaz. Estos efectos enriquecen el diseño sonoro, pero no eliminan ni evitan reclamaciones de derechos sobre música o audio protegido que ya esté presente.
+AutoShort utiliza el archivo local `assets/cinematic_effects.flac` (10 muestras de la demo original, sin el barrido de tensión ni la transición descendente). El formato FLAC conserva las muestras sin pérdidas. Se ajustó el volumen individual de cada efecto para hacerlo más audible. El primer sonido aparece a los 2 s y los siguientes cada 2 s; el ciclo dura 20 s. Se mezclan con el audio original de la línea de tiempo final, incluso al recortar silencios, con un limitador de picos. La opción se puede desactivar desde las opciones avanzadas. No hay descargas ni dependencias nuevas.
 
+Tras actualizar desde una versión anterior, selecciona GENERAR SHORTS y preferiblemente una carpeta de salida nueva. El manifiesto incluye una versión de renderizado y registra cada Short solo después de una exportación y verificación correctas. REANUDAR EXPORTACIÓN conserva únicamente los vídeos registrados en una sesión compatible; los antiguos no se consideran válidos automáticamente.
 
-### Variaciones de tono en efectos de sonido
-
-Los efectos sintéticos automáticos ahora alternan seis diseños: barrido ascendente de grave a agudo, impacto grave, chirrido digital ascendente, percusión aguda, barrido descendente de agudo a grave y acento alternado grave/agudo. Los efectos se generan localmente con FFmpeg y se mezclan con el audio original; no modifican el tono de las voces ni cambian la música original. La función no garantiza evitar reclamaciones de derechos sobre audio preexistente.
-
-
-La programación de efectos de sonido se realiza desde el segundo 3 del Short y se repite cada 2 segundos, alternando los seis diseños de tono.
-
-
-### Sonido cinematográfico
-
-Los efectos automáticos utilizan ahora capas de tonos armónicos con envolventes suaves: barrido cálido, impacto de subgrave, acorde brillante, acento agudo suavizado, barrido descendente y textura armónica. Se evita el carácter de pitido puro de la versión anterior. La secuencia sigue comenzando en el segundo 2 y alterna un efecto cada 2 segundos. Son sonidos sintéticos originales, no muestras de películas ni música comercial.
-
-
-### Perfil sonoro sobrio/cinematográfico
-
-La paleta de efectos evita pitidos agudos, arpegios brillantes y timbres de videojuego. Usa acentos sintéticos de baja frecuencia, impactos suaves y barridos descendentes, con ataques y colas graduales. La secuencia mantiene un evento cada 2 segundos. Estos efectos son recursos de edición y no garantizan evitar reclamaciones de derechos de autor.
-
-
-### Variedad ampliada de efectos
-
-La secuencia ahora dispone de 12 diseños sintéticos cinematográficos distintos en lugar de 6, alternados cada 2 segundos y repetidos en un ciclo de 24 segundos. Incluye variaciones de impactos graves, braams discretos, resonancias metálicas medias y barridos tonales descendentes. Se mantiene una mezcla contenida para no competir con los diálogos.
-
-
-### Ajuste de efectos tras escucha de muestra
-
-Se retiraron los dos diseños que no gustaron: barrido de tensión ascendente y transición descendente. La biblioteca queda con 10 efectos de carácter grave/medio, uno cada 2 segundos y ciclo de 20 segundos. Se aumentó aproximadamente al doble la amplitud de las fórmulas de los efectos restantes para hacerlos más audibles. Conviene validar la mezcla con una exportación real y revisar que no sature ni tape los diálogos.
+Pruebas: `py -m unittest -v test_autoshort` con FFmpeg y FFprobe disponibles.

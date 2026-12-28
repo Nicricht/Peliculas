@@ -16,6 +16,8 @@ from tkinter import ttk, filedialog, messagebox
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
+RENDER_VERSION = 2
 
 
 def find_executable(name):
@@ -294,6 +296,7 @@ def export_session_data(video, plan, settings):
     """Stable session identity used to decide whether existing Shorts are reusable."""
     source_stat=video.stat()
     return {
+        "render_version": RENDER_VERSION,
         "source": str(video.resolve()),
         "source_size": source_stat.st_size,
         "source_mtime_ns": source_stat.st_mtime_ns,
@@ -308,7 +311,7 @@ def matching_export_session(video, output, plan, settings):
     manifest=export_manifest_path(video,output)
     try:
         previous=json.loads(manifest.read_text(encoding="utf-8"))
-        return previous == export_session_data(video,plan,settings)
+        return isinstance(previous, dict) and previous.get("session") == export_session_data(video,plan,settings)
     except (OSError,ValueError,TypeError):
         return False
 
@@ -566,31 +569,14 @@ QUALITY_PROFILES = {
 
 
 
-def build_sound_effect_expression(duration):
-    """Ten stronger, restrained cinematic accents, one every two seconds."""
-    # Removed the rising tension sweep and descending transition per listening feedback.
-    # Remaining sounds are boosted while keeping soft envelopes and low/mid character.
-    events = (
-        (2.0, 0.90, "0.24*(sin(2*PI*46*x)+0.34*sin(2*PI*92*x)+0.16*sin(2*PI*138*x))*exp(-4.0*x)"),
-        (4.0, 0.95, "0.15*(sin(2*PI*(72+38*x)*x)+0.28*sin(2*PI*72*x))*pow(max(0,sin(PI*x/0.95)),2)"),
-        (6.0, 0.80, "0.13*(sin(2*PI*110*x)+0.30*sin(2*PI*165*x)+0.18*sin(2*PI*220*x))*exp(-3.2*x)"),
-        (8.0, 0.90, "0.17*(sin(2*PI*38*x)+0.25*sin(2*PI*57*x))*exp(-3.0*x)"),
-        (10.0, 0.85, "0.12*(sin(2*PI*55*x)+0.32*sin(2*PI*82.5*x)+0.14*sin(2*PI*110*x))*exp(-2.8*x)"),
-        (12.0, 0.95, "0.15*(sin(2*PI*42*x)+0.30*sin(2*PI*63*x)+0.12*sin(2*PI*126*x))*exp(-2.5*x)"),
-        (14.0, 0.85, "0.14*(sin(2*PI*58*x)+0.25*sin(2*PI*116*x)+0.12*sin(2*PI*174*x))*exp(-3.4*x)"),
-        (16.0, 0.90, "0.12*(sin(2*PI*95*x)+0.22*sin(2*PI*190*x))*exp(-3.0*x)"),
-        (18.0, 0.90, "0.16*(sin(2*PI*36*x)+0.26*sin(2*PI*54*x)+0.10*sin(2*PI*108*x))*exp(-3.0*x)"),
-        (20.0, 0.85, "0.12*(sin(2*PI*68*x)+0.24*sin(2*PI*102*x)+0.12*sin(2*PI*136*x))*exp(-2.7*x)"),
-    )
-    terms = []
-    for start, length, sound in events:
-        x = "mod(t-{:.3f},20)".format(start)
-        # Replace the standalone mathematical variable x only. Using
-        # str.format() here is incorrect because these formulas contain bare x.
-        waveform = sound.replace("x", "({})".format(x))
-        terms.append("(gte(t,{start:.3f})*between({x},0,{length:.3f})*{wave})".format(
-            start=start, x=x, length=length, wave=waveform))
-    return "+".join(terms)
+def mixed_audio_graph(source, normalize):
+    """Mix the actual demo asset on the edited timeline, preserving the dialogue."""
+    graph = ("[1:a:0]adelay=2000:all=1,volume=0.85[effects];"
+             f"{source}[effects]amix=inputs=2:duration=first:normalize=0,"
+             "alimiter=limit=0.89:level=0:latency=1")
+    if normalize:
+        graph += ",loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000"
+    return graph + "[aout]"
 
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
@@ -600,8 +586,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                            start, end, scenes, anchors,
                            settings.denoise, settings.deband, True, settings.visual, settings.intensity, metrics,
                            settings.effect_flash, settings.effect_hue, settings.effect_vignette, settings.effect_sharpen)
-    command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-i",str(video)]
-    command += ["-t",f"{end-start:.6f}"]
+    command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-t",f"{end-start:.6f}","-i",str(video)]
     layered = settings.visual == "Profesional"
     trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
     intervals = None
@@ -611,11 +596,11 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
     # Effects are generated on the FINAL timeline. If silence removal shortens
     # the clip, the SFX source must have that shortened duration too.
     output_audio_duration = sum(b-a for a,b in intervals) if intervals else end-start
-    use_sfx=bool(settings.sound_effects and info["audio"] and not compare and output_audio_duration >= 2.0)
+    use_sfx=bool(settings.sound_effects and info["audio"] and not compare and output_audio_duration > 2.0)
     if use_sfx:
-        expression=build_sound_effect_expression(output_audio_duration)
-        command += ["-f","lavfi","-t",f"{output_audio_duration:.6f}","-i",
-                    "aevalsrc=exprs='"+expression+"':s=48000"]
+        if not SFX_ASSET.is_file():
+            raise FileNotFoundError(f"No se encontró el archivo de efectos: {SFX_ASSET}")
+        command += ["-stream_loop","-1","-t",f"{output_audio_duration:.6f}","-i",str(SFX_ASSET)]
     audio_in_graph = False
     if trim_silence:
         parts=[]
@@ -636,8 +621,10 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         else:
             parts.append("[vcat]{}[out]".format(vf))
         if use_sfx:
-            parts.append("[1:a:0]volume=1.8[effects];[acat][effects]amix=inputs=2:duration=first:weights='1 0.85':normalize=0[aout]")
-        command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[aout]" if use_sfx else "[acat]"]
+            parts.append(mixed_audio_graph("[acat]", settings.normalize_audio))
+        elif settings.normalize_audio:
+            parts.append("[acat]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[aout]")
+        command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[aout]" if use_sfx or settings.normalize_audio else "[acat]"]
     elif compare:
         before = make_video_filter(info, settings.output_format, settings.resolution,
                                    settings.mirror, settings.zoom, settings.glitch,
@@ -660,7 +647,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered];" +
                "[layered]{}[out]".format(vf))
         if use_sfx:
-            graph += ";[1:a:0]volume=1.8[effects];[0:a:0][effects]amix=inputs=2:duration=first:weights='1 0.85':normalize=0[aout]"
+            graph += ";" + mixed_audio_graph("[0:a:0]", settings.normalize_audio)
             audio_in_graph = True
         command += ["-filter_complex_threads","2","-filter_complex",graph,
                     "-map","[out]"]
@@ -670,14 +657,14 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         command += ["-map","0:{}".format(info.get("video_index")),"-filter_threads","2","-vf",vf]
     if not trim_silence:
         if use_sfx and not audio_in_graph:
-            command += ["-filter_complex","[1:a:0]volume=1.8[effects];[0:a:0][effects]amix=inputs=2:duration=first:weights='1 0.85':normalize=0[aout]","-map","[aout]"]
+            command += ["-filter_complex_threads","2","-filter_complex",mixed_audio_graph("[0:a:0]", settings.normalize_audio),"-map","[aout]"]
         elif not use_sfx:
             command += ["-map","0:a:0?"]
     command += ["-sn","-dn","-c:v","libx264","-preset",QUALITY_PROFILES[settings.quality][0],
                 "-crf",str(QUALITY_PROFILES[settings.quality][1]),"-pix_fmt","yuv420p","-c:a","aac","-b:a","192k"]
-    if info["audio"] and settings.normalize_audio:
+    if info["audio"] and settings.normalize_audio and not (trim_silence or use_sfx):
         command += ["-af","loudnorm=I=-16:TP=-1.5:LRA=11","-ar","48000"]
-    command += ["-movflags","+faststart","-progress","pipe:1",str(destination)]
+    command += ["-t",f"{output_audio_duration:.6f}","-movflags","+faststart","-progress","pipe:1",str(destination)]
     return command
 
 def verify_output(ffprobe, destination, info, settings, expected):
@@ -826,8 +813,8 @@ class AutoShortApp:
         combo(controls,12,"Umbral acústico (dB)",self.silence_noise_db,("-40","-36","-32","-28","-24"))
         combo(controls,13,"Margen de seguridad (s)",self.silence_margin,("0.00","0.05","0.08","0.12","0.20"))
         ttk.Checkbutton(controls,text="Pedir revisión de cortes detectados antes de exportar",variable=self.silence_review).grid(row=14,column=0,columnspan=3,sticky="w")
-        ttk.Checkbutton(controls,text="Efectos de sonido automáticos variados (cada 8–13 s)",variable=self.sound_effects).grid(row=15,column=0,columnspan=3,sticky="w",pady=(4,2))
-        ttk.Label(controls,text="Detecta silencio acústico, no voz: música o ruido continuo pueden ocultar pausas.").grid(row=15,column=0,columnspan=3,sticky="w",pady=(2,0))
+        ttk.Checkbutton(controls,text="Efectos cinematográficos (cada 2 s)",variable=self.sound_effects).grid(row=15,column=0,columnspan=3,sticky="w",pady=(4,2))
+        ttk.Label(controls,text="Detecta silencio acústico, no voz: música o ruido continuo pueden ocultar pausas.").grid(row=16,column=0,columnspan=3,sticky="w",pady=(2,0))
         review=ttk.LabelFrame(self.advanced_frame,text="Plan y revisión de Shorts",padding=6); review.pack(fill="both",expand=True,pady=(8,0))
         table_frame=ttk.Frame(review); table_frame.pack(fill="both",expand=True)
         self.tree=ttk.Treeview(table_frame,columns=("num","start","end","duration"),show="headings",height=5,selectmode="browse")
@@ -1094,14 +1081,24 @@ class AutoShortApp:
         try:
             manifest = export_manifest_path(video,output)
             session = export_session_data(video,plan,settings)
-            resume_allowed = False
-            if manifest.exists():
-                try:
-                    previous = json.loads(manifest.read_text(encoding="utf-8"))
-                    resume_allowed = previous == session
-                except (OSError, ValueError):
-                    resume_allowed = False
-            manifest.write_text(json.dumps(session, ensure_ascii=False, indent=2), encoding="utf-8")
+            completed_files = {}
+            try:
+                previous = json.loads(manifest.read_text(encoding="utf-8"))
+                if isinstance(previous, dict) and previous.get("session") == session:
+                    records = previous.get("completed", {})
+                    if isinstance(records, dict):
+                        completed_files = {key: value for key, value in records.items()
+                                           if isinstance(value, str)}
+            except (OSError, ValueError, TypeError):
+                pass
+
+            def save_progress():
+                temporary = manifest.with_suffix(".tmp")
+                temporary.write_text(json.dumps({"session": session, "completed": completed_files},
+                                                ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(temporary, manifest)
+
+            save_progress()
             if settings.fill_mode=="smart" and settings.output_format=="vertical" and not scenes:
                 self.events.put(("status","Detectando escenas para el encuadre inteligente..."))
                 scenes,_=analyze_signals(self.ffmpeg,video,info)
@@ -1132,14 +1129,16 @@ class AutoShortApp:
                 keep_intervals=build_keep_intervals(b-a,clip_pauses,settings.silence_min,settings.silence_keep,settings.silence_margin) if info["audio"] and settings.remove_silence else [(0.0,b-a)]
                 keep_intervals=align_intervals_to_frames(keep_intervals,info.get('fps','30'))
                 expected_duration=kept_duration(keep_intervals)
-                if resume_allowed and destination.is_file():
+                recorded = completed_files.get(str(index+1))
+                if recorded and Path(recorded).name == recorded and (output/recorded).is_file():
                     try:
-                        verify_output(self.ffprobe,destination,info,settings,expected_duration)
+                        verify_output(self.ffprobe,output/recorded,info,settings,expected_duration)
                         completed += 1
-                        self.events.put(("progress",completed,total,destination.name))
+                        self.events.put(("progress",completed,total,recorded))
                         continue
                     except Exception:
-                        destination.unlink(missing_ok=True)
+                        completed_files.pop(str(index+1), None)
+                        save_progress()
                 self.events.put(("status",f"Preparando Short {index+1} de {total}"))
                 anchors = smart_anchors(video,a,b,scenes) if settings.fill_mode=="smart" and settings.output_format=="vertical" else None
                 temp = output/(destination.stem + ".partial.mp4")
@@ -1175,6 +1174,8 @@ class AutoShortApp:
                                 continue
                         version += 1
                 partial_files.remove(temp)
+                completed_files[str(index+1)] = destination.name
+                save_progress()
                 completed += 1
                 self.events.put(("progress",completed,total,destination.name))
                 if self.pause_requested.is_set():
