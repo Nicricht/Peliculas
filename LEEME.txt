@@ -312,3 +312,14 @@ Pruebas: `py -m unittest -v test_autoshort` con FFmpeg y FFprobe disponibles.
 - Para revisar los acentos, exporta un Short nuevo (usa una carpeta nueva
   si la exportación anterior tiene un manifiesto de otra versión).
 - Utiliza material propio o para el que tengas autorización de edición.
+
+## Nuevo modo de edición musical
+
+Pulsa «Edición musical: Cool Edit / Conversacional» para generar un edit
+individual con una pista local y su nota de licencia. Solo Cool Edit requiere
+instalar NumPy: py -m pip install -r requirements-cool.txt. Incluye tres niveles de intensidad,
+1080×1920/720×1280, 30/60 FPS, análisis de golpes y registro JSON del plan.
+Conversacional añade música a la voz y acepta SRT existente o subtítulos
+de texto incrustados; no transcribe voz por sí mismo. El flujo por lotes
+anterior permanece disponible. Consulta COOL_EDIT.md para la arquitectura,
+investigación, herramientas, pruebas y límites.
