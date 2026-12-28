@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 19
+RENDER_VERSION = 20
 
 
 def find_executable(name):
@@ -472,7 +472,7 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
                       denoise=False, deband=False, color=True, visual="Adaptativo",
                       intensity="Moderada", metrics=None, settings_flash=False,
                       settings_hue=False, settings_vignette=False, settings_sharpen=False,
-                      dvd_bounce=False, like_heart=True):
+                      dvd_bounce=False, like_heart=True, kinetic_lines=False):
     w,h = dimensions(info, output_format, resolution)
     restore, finish = visual_filters(visual if color else "Sin mejora", intensity,
                                      metrics, denoise, deband,
@@ -526,6 +526,16 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         filters.append("drawbox=x=0:y=0:w=iw:h=ih:color=0xFFB347@0.30:t=fill:enable='gte(t,1)*gte(mod(t,2),1)*lt(mod(t,2),1.14)'")
         # A thin moving scanline adds kinetic texture without obscuring faces.
         filters.append("drawbox=x=0:y='mod(t*ih*1.8,ih)':w=iw:h='max(2,ih*0.003)':color=white@0.42:t=fill:enable='gte(t,1)*lt(mod(t,2),0.16)'")
+    if kinetic_lines and output_format == "vertical":
+        # Edge accents in short bursts; keep the middle of the image clear.
+        beat = "gte(t,1)*lt(mod(t,3),0.48)"
+        for x, y in (("iw*0.045", "ih*0.13"), ("iw*0.84", "ih*0.13"),
+                     ("iw*0.045", "ih*0.79"), ("iw*0.84", "ih*0.79")):
+            filters.append(f"drawbox=x={x}:y={y}:w=iw*0.11:h=ih*0.003:color=0xD9F6FF@0.85:t=fill:enable='{beat}'")
+            filters.append(f"drawbox=x={x}:y={y}:w=iw*0.005:h=ih*0.035:color=0xD9F6FF@0.85:t=fill:enable='{beat}'")
+        for i in range(5):
+            x = f"iw*{0.04+i*0.022:.3f}"
+            filters.append(f"drawbox=x={x}:y=ih*{0.72-i*0.018:.3f}:w=iw*0.012:h=ih*0.004:color=0x8EEBFF@0.7:t=fill:enable='gte(t,1)*lt(mod(t+{i*0.045:.3f},3),0.28)'")
     if like_heart and output_format == "vertical":
         # Floating heart only: transparent background, no label. Pop/bounce three times per Short.
         symbol_fonts = [
@@ -603,6 +613,8 @@ class Settings:
     silence_review: bool = False
     sound_effects: bool = True
     effect_dvd_bounce: bool = True
+    original_pitch: bool = True
+    kinetic_lines: bool = True
 
 
 QUALITY_PROFILES = {
@@ -615,17 +627,52 @@ QUALITY_PROFILES = {
 
 
 
-def mixed_audio_graph(source, normalize, duration, apply_speed=True):
-    """Mix the programme with the approved one-second sound cue, repeated every second."""
+def pitch_sections(duration):
+    """Two brief tonal accents on the edited timeline; remaining audio is dry."""
+    if duration < 4:
+        return [(0.0, duration, 0)]
+    width = min(1.4, duration / 8)
+    low, high = duration / 3, duration * 2 / 3
+    return [(0, low, 0), (low, low + width, -3),
+            (low + width, high, 0), (high, high + width, 3),
+            (high + width, duration, 0)]
+
+
+def programme_audio_graph(source, normalize, duration, pitch=False, output="[original]"):
+    """Accelerate once, then alter only short sections of the original audio."""
     fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
-    programme = f"{source}{fmt}" + (",atempo=1.20" if apply_speed else "")
-    if normalize:
-        programme += f",loudnorm=I=-16:TP=-1.5:LRA=11,{fmt}"
-    # Repeat the first second of the approved cue exactly once per second.
-    # Keep the source sample unchanged and avoid huge per-second filter expressions.
+    base = f"{source}{fmt},atempo=1.20,apad,atrim=duration={duration:.6f},asetpts=N/SR/TB"
+    sections = pitch_sections(duration) if pitch else [(0, duration, 0)]
+    tail = f",loudnorm=I=-16:TP=-1.5:LRA=11,{fmt}" if normalize else ""
+    tail += f",apad,atrim=duration={duration:.6f},asetpts=N/SR/TB"
+    if len(sections) == 1:
+        return base + tail + output
+    parts = [base + f",asplit={len(sections)}" + "".join(f"[p{i}]" for i in range(len(sections)))]
+    for i, (a, b, semitones) in enumerate(sections):
+        length = b-a
+        chain = f"[p{i}]atrim=start={a:.6f}:end={b:.6f},asetpts=N/SR/TB"
+        if semitones:
+            rate = round(44100*2**(semitones/12))
+            chain += f",asetrate={rate},aresample=44100,atempo={44100/rate:.9f}"
+        chain += f",apad,atrim=duration={length:.6f},asetpts=N/SR/TB"
+        # Short fades prevent clicks at the intentional changes of pitch.
+        fade = min(.012, length/4)
+        if i:
+            chain += f",afade=t=in:st=0:d={fade:.6f}"
+        if i < len(sections)-1:
+            chain += f",afade=t=out:st={length-fade:.6f}:d={fade:.6f}"
+        parts.append(chain + f"[q{i}]")
+    parts.append("".join(f"[q{i}]" for i in range(len(sections))) +
+                 f"concat=n={len(sections)}:v=0:a=1" + tail + output)
+    return ";".join(parts)
+
+
+def mixed_audio_graph(source, normalize, duration, pitch=False):
+    """The sound asset and its existing repeat/mix remain unchanged."""
+    programme = programme_audio_graph(source, normalize, duration, pitch)
     sfx = ("[1:a:0]atrim=start=0:duration=1,asetpts=PTS-STARTPTS,"
            "aloop=loop=-1:size=44100,atrim=duration={:.6f}[sfxloop]").format(duration)
-    return (programme + "[original];" + sfx +
+    return (programme + ";" + sfx +
             ";[original][sfxloop]amix=inputs=2:duration=first:"
             "dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0:latency=1[aout]")
 
@@ -637,7 +684,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                            start, end, scenes, anchors,
                            settings.denoise, settings.deband, True, settings.visual, settings.intensity, metrics,
                            settings.effect_flash, settings.effect_hue, settings.effect_vignette, settings.effect_sharpen,
-                           settings.effect_dvd_bounce, True)
+                           settings.effect_dvd_bounce, True, settings.kinetic_lines)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-t",f"{end-start:.6f}","-i",str(video)]
     layered = settings.visual == "Profesional"
     trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
@@ -654,12 +701,17 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
             raise FileNotFoundError(f"No se encontró el archivo de efectos: {SFX_ASSET}")
         command += ["-stream_loop","-1","-t",f"{output_audio_duration:.6f}","-i",str(SFX_ASSET)]
     audio_in_graph = False
+    def audio_graph(source):
+        if use_sfx:
+            return mixed_audio_graph(source, settings.normalize_audio, output_audio_duration, settings.original_pitch)
+        return programme_audio_graph(source, settings.normalize_audio, output_audio_duration,
+                                     settings.original_pitch and not compare, "[aout]")
     if trim_silence:
         parts=[]
         for index,(a,b) in enumerate(intervals):
             parts.append("[0:{}]trim=start={:.6f}:end={:.6f},setpts=PTS-STARTPTS[v{}]".format(info.get("video_index"),a,b,index))
             fade=min(0.01,(b-a)/4)
-            audio_filter=("atrim=start={:.6f}:end={:.6f},asetpts=PTS-STARTPTS,atempo=1.20,"
+            audio_filter=("atrim=start={:.6f}:end={:.6f},asetpts=PTS-STARTPTS,"
                           "afade=t=in:st=0:d={:.6f},afade=t=out:st={:.6f}:d={:.6f}")
             parts.append("[0:a:0]{}[a{}]".format(
                 audio_filter.format(a,b,fade,max(0.0,b-a-fade),fade),index))
@@ -672,11 +724,8 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                       "[layered]{}[out]".format(vf)]
         else:
             parts.append("[vcat]{}[out]".format(vf))
-        if use_sfx:
-            parts.append(mixed_audio_graph("[acat]", settings.normalize_audio, output_audio_duration, apply_speed=False))
-        elif settings.normalize_audio:
-            parts.append("[acat]atempo=1.20,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[aout]")
-        command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[aout]" if use_sfx or settings.normalize_audio else "[acat]"]
+        parts.append(audio_graph("[acat]"))
+        command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[aout]"]
     elif compare:
         before = make_video_filter(info, settings.output_format, settings.resolution,
                                    settings.mirror, settings.zoom, settings.glitch,
@@ -698,8 +747,8 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                "[detail]gblur=sigma=1.15:steps=2[soft];" +
                "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered];" +
                "[layered]{}[out]".format(vf))
-        if use_sfx:
-            graph += ";" + mixed_audio_graph("[0:a:0]", settings.normalize_audio, output_audio_duration)
+        if info["audio"]:
+            graph += ";" + audio_graph("[0:a:0]")
             audio_in_graph = True
         command += ["-filter_complex_threads","2","-filter_complex",graph,
                     "-map","[out]"]
@@ -707,21 +756,15 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
             command += ["-map","[aout]"]
     else:
         command += ["-map","0:{}".format(info.get("video_index")),"-filter_threads","2","-vf",vf]
-    if not trim_silence:
-        if use_sfx and not audio_in_graph:
-            command += ["-filter_complex_threads","2","-filter_complex",mixed_audio_graph("[0:a:0]", settings.normalize_audio, output_audio_duration),"-map","[aout]"]
-        elif not use_sfx:
-            command += ["-map","0:a:0?"]
+    if not trim_silence and info["audio"] and not audio_in_graph:
+        if compare:
+            command += ["-map","0:a:0","-af","atempo=1.20"]
+        else:
+            command += ["-filter_complex_threads","2","-filter_complex",audio_graph("[0:a:0]"),"-map","[aout]"]
     command += ["-sn","-dn","-c:v","libx264","-preset",QUALITY_PROFILES[settings.quality][0],
                 "-crf",str(QUALITY_PROFILES[settings.quality][1]),"-pix_fmt","yuv420p","-c:a","aac","-b:a","320k"]
     if use_sfx:
         command += ["-ar","44100","-ac","2"]
-    if info["audio"] and not (trim_silence or use_sfx):
-        audio_filters = ["atempo=1.20"]
-        if settings.normalize_audio:
-            audio_filters.append("loudnorm=I=-16:TP=-1.5:LRA=11")
-            command += ["-ar","48000"]
-        command += ["-af", ",".join(audio_filters)]
     command += ["-t",f"{output_audio_duration:.6f}","-movflags","+faststart","-progress","pipe:1",str(destination)]
     return command
 
@@ -776,6 +819,8 @@ class AutoShortApp:
         self.effect_vignette = tk.BooleanVar(value=True)
         self.effect_sharpen = tk.BooleanVar(value=True)
         self.effect_dvd_bounce = tk.BooleanVar(value=True)
+        self.original_pitch = tk.BooleanVar(value=True)
+        self.kinetic_lines = tk.BooleanVar(value=True)
         self.interval = tk.StringVar(value="1")
         self.quality = tk.StringVar(value="Muy rápido")
         self.denoise = tk.BooleanVar(value=False)
@@ -866,6 +911,8 @@ class AutoShortApp:
         combo(controls,6,"Perfil visual",self.visual,VISUAL_PROFILES)
         combo(controls,7,"Intensidad",self.intensity,tuple(VISUAL_INTENSITIES))
         ttk.Checkbutton(controls,text="Logo flotante rebotador (cambia de color al chocar)",variable=self.effect_dvd_bounce).grid(row=10,column=2,sticky="w",padx=12)
+        ttk.Checkbutton(controls,text="Graves/agudos del audio original",variable=self.original_pitch).grid(row=11,column=2,sticky="w",padx=12)
+        ttk.Checkbutton(controls,text="Líneas y detalles cinéticos",variable=self.kinetic_lines).grid(row=12,column=2,sticky="w",padx=12)
         ttk.Checkbutton(controls,text="Vista previa antes/después",variable=self.compare).grid(row=8,column=0,columnspan=2,sticky="w")
         ttk.Checkbutton(controls,text="Eliminar silencios prolongados",variable=self.remove_silence).grid(row=9,column=0,columnspan=2,sticky="w",pady=(8,2))
         combo(controls,10,"Silencio mínimo (s)",self.silence_min,("0.6","0.8","1.0","1.5","2.0","3.0"))
@@ -955,7 +1002,8 @@ class AutoShortApp:
                         silence_margin=float(self.silence_margin.get()),
                         silence_review=self.silence_review.get(),
                         sound_effects=self.sound_effects.get(),
-                        effect_dvd_bounce=self.effect_dvd_bounce.get())
+                        effect_dvd_bounce=self.effect_dvd_bounce.get(),
+                        original_pitch=self.original_pitch.get(),kinetic_lines=self.kinetic_lines.get())
 
     def update_controls(self,busy,exporting=False):
         self.busy = busy
@@ -1355,4 +1403,5 @@ def main():
 
 if __name__=="__main__":
     main()
+
 
