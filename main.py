@@ -568,21 +568,20 @@ QUALITY_PROFILES = {
 
 def build_sound_effect_expression(duration):
     """Compact periodic SFX expression: six sounds, one every 2 seconds."""
-    # Each effect repeats every 12 seconds. The six start offsets rotate
-    # the effect type while keeping the FFmpeg expression short and parseable.
     events = (
-        (2.0, 0, 0.80, "0.10*sin(2*PI*(110+650*x)*x)*pow(max(0,sin(PI*x/0.80)),2)"),
-        (4.0, 1, 0.60, "0.15*sin(2*PI*48*x)*exp(-8*x)"),
-        (6.0, 2, 0.40, "0.075*sin(2*PI*(650+900*x)*x)*exp(-10*x)"),
-        (8.0, 3, 0.20, "0.085*sin(2*PI*1450*x)*exp(-24*x)"),
-        (10.0, 4, 0.70, "0.095*sin(2*PI*(1050-720*x)*x)*pow(max(0,sin(PI*x/0.70)),2)"),
-        (12.0, 5, 0.48, "0.075*sin(2*PI*(95+332.5*(1+sin(2*PI*6*x)))*x)*exp(-5*x)"),
+        (2.0, 0.80, "0.10*sin(2*PI*(110+650*{x})*{x})*pow(max(0,sin(PI*{x}/0.80)),2)"),
+        (4.0, 0.60, "0.15*sin(2*PI*48*{x})*exp(-8*{x})"),
+        (6.0, 0.40, "0.075*sin(2*PI*(650+900*{x})*{x})*exp(-10*{x})"),
+        (8.0, 0.20, "0.085*sin(2*PI*1450*{x})*exp(-24*{x})"),
+        (10.0, 0.70, "0.095*sin(2*PI*(1050-720*{x})*{x})*pow(max(0,sin(PI*{x}/0.70)),2)"),
+        (12.0, 0.48, "0.075*sin(2*PI*(95+332.5*(1+sin(2*PI*6*{x})))*{x})*exp(-5*{x})"),
     )
     terms = []
-    for start, _kind, length, sound in events:
+    for start, length, sound in events:
         x = "mod(t-{:.3f},12)".format(start)
-        waveform = sound.replace("x", "({})".format(x))
-        terms.append("(between({},0,{:.3f})*{})".format(x, length, waveform))
+        waveform = sound.format(x=x)
+        terms.append("(between({x},0,{length:.3f})*{wave})".format(
+            x=x, length=length, wave=waveform))
     return "+".join(terms)
 
 
