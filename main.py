@@ -580,8 +580,8 @@ def build_sound_effect_expression(duration):
     for start, length, sound in events:
         x = "mod(t-{:.3f},12)".format(start)
         waveform = sound.format(x=x)
-        terms.append("(between({x},0,{length:.3f})*{wave})".format(
-            x=x, length=length, wave=waveform))
+        terms.append("(gte(t,{start:.3f})*between({x},0,{length:.3f})*{wave})".format(
+            start=start, x=x, length=length, wave=waveform))
     return "+".join(terms)
 
 
