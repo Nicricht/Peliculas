@@ -33,44 +33,34 @@ class PlanningTests(unittest.TestCase):
 
     def test_sparse_effects(self):
         times=main.effect_times(0,60,15,[6,19,36])
-        self.assertEqual(times[0],6)
+        self.assertEqual(times, [15.0,30.0,45.0])
         self.assertTrue(all(b-a>=11 for a,b in zip(times,times[1:])))
 
 
 class SoundEffectTests(unittest.TestCase):
-    def test_effect_mix_does_not_delay_attenuate_or_limit_effect_track(self):
-        graph = main.mixed_audio_graph("[0:a:0]", False)
-        programme, mix = graph.split(";")
-        self.assertIn("alimiter=limit=0.30:level=0:latency=1[original]", programme)
-        self.assertEqual(mix, "[original][1:a:0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]")
-        self.assertNotIn("adelay", graph)
-        self.assertNotIn("volume=", graph)
-        self.assertNotIn("loudnorm", graph)
-        normalized = main.mixed_audio_graph("[0:a:0]", True)
-        self.assertIn("loudnorm=", normalized.split(";")[0])
-        self.assertEqual(normalized.split(";")[1], mix)
+    def test_pitch_is_only_on_programme(self):
+        graph = main.mixed_audio_graph("[0:a:0]", False, 12, pitch=True)
+        programme, sfx = graph.split(";[1:a:0]", 1)
+        self.assertIn("asetrate=37084", programme)
+        self.assertIn("asetrate=52444", programme)
+        self.assertNotIn("asetrate", sfx)
+        self.assertIn("aloop=loop=-1:size=44100", sfx)
+        self.assertIn("[original][sfxloop]amix", sfx)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg requerido")
-    def test_pcm_mix_preserves_samples_and_headroom(self):
-        def pcm(args, graph):
-            raw=subprocess.check_output(["ffmpeg","-v","error",*args,
-                "-filter_complex",graph,"-map","[aout]","-t","12",
-                "-f","f32le","-"])
-            return array.array("f",raw)
-        for normalize in (False, True):
-            for expression in ("anullsrc=r=48000:cl=mono",
-                               "aevalsrc=0.98*sin(2*PI*440*t):s=48000"):
-                inputs=["-f","lavfi","-t","12","-i",expression,
-                        "-stream_loop","-1","-i",str(main.SFX_ASSET)]
-                graph=main.mixed_audio_graph("[0:a:0]",normalize)
-                mixed=pcm(inputs,graph)
-                clean=pcm(inputs,graph.split(";")[0].replace("[original]","[aout]"))
-                expected=pcm(inputs,"[1:a:0]anull[aout]")
-                self.assertEqual(len(mixed),len(expected))
-                self.assertEqual(len(clean),len(expected))
-                error=max(abs(m-c-e) for m,c,e in zip(mixed,clean,expected))
-                self.assertLess(error,1e-6,(normalize,expression,error))
-                self.assertLess(max(map(abs,mixed)),.95)
+    def test_original_pitch_frequency_and_timing(self):
+        duration = 12
+        graph = main.programme_audio_graph("[0:a:0]", False, duration, True, "[aout]")
+        raw = subprocess.check_output(["ffmpeg","-v","error","-f","lavfi","-i",
+            "sine=frequency=440:sample_rate=44100:duration=14.4",
+            "-filter_complex",graph,"-map","[aout]","-ac","1","-f","f32le","-"])
+        pcm = array.array("f", raw)
+        self.assertEqual(len(pcm), 44100*duration)
+        for a,b,semitones in main.pitch_sections(duration):
+            i,j = int((a+.2)*44100),int((b-.2)*44100)
+            crossings = sum(x<0<=y for x,y in zip(pcm[i:j-1],pcm[i+1:j]))
+            hz=crossings*44100/(j-i)
+            self.assertAlmostEqual(hz,440*2**(semitones/12),delta=6)
 
     def test_selected_asset_is_present_and_unchanged(self):
         self.assertTrue(main.SFX_ASSET.is_file())
@@ -241,7 +231,7 @@ class SilenceRemovalTests(unittest.TestCase):
         self.assertIn("atrim=start=0.000000:end=2.250000",graph)
         self.assertIn("concat=n=2:v=1:a=1",graph)
         self.assertIn("[acat]aformat=",graph)
-        self.assertIn("[original][1:a:0]amix",graph)
+        self.assertIn("[original][sfxloop]amix",graph)
         self.assertIn("[aout]",command)
 
 class VisualTests(unittest.TestCase):
@@ -285,7 +275,7 @@ class IntegrationTests(unittest.TestCase):
                     output=folder/f"{fmt}-{mode}.mp4"
                     anchors=[(0,.2),(6,.8)] if mode=="smart" else None
                     main.run_capture(main.render_command("ffmpeg",source,info,0,12,settings,scenes,output,anchors))
-                    main.verify_output("ffprobe",output,info,settings,12)
+                    main.verify_output("ffprobe",output,info,settings,12/1.20)
             settings = main.Settings("vertical","720",False,True,True,5,"crop",
                                      visual="Cinematográfico",normalize_audio=True)
             comparison = folder/"compare-effects.mp4"
@@ -293,7 +283,7 @@ class IntegrationTests(unittest.TestCase):
             got = main.probe_media("ffprobe",comparison)
             self.assertEqual((got["width"],got["height"]),(1440,1280))
             self.assertTrue(got["audio"])
-            self.assertAlmostEqual(got["duration"],8,delta=.35)
+            self.assertAlmostEqual(got["duration"],8/1.20,delta=.35)
 
     def test_visual_profiles_and_comparison(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -311,7 +301,7 @@ class IntegrationTests(unittest.TestCase):
                                              "crop",visual=profile, intensity="Alta")
                     out = Path(folder)/"profile.mp4"
                     main.run_capture(main.render_command("ffmpeg",source,info,0,3,settings,[],out,metrics=metrics))
-                    main.verify_output("ffprobe",out,info,settings,3)
+                    main.verify_output("ffprobe",out,info,settings,3/1.20)
             layered = main.Settings("original","720",False,False,False,15,
                                      "crop",visual="Profesional")
             layered_cmd = main.render_command("ffmpeg",source,info,0,3,layered,[],Path(folder)/"layered.mp4")
@@ -327,7 +317,7 @@ class IntegrationTests(unittest.TestCase):
             main.run_capture(main.render_command("ffmpeg",source,info,0,3,settings,[],out,compare=True))
             got = main.probe_media("ffprobe",out)
             self.assertEqual((got["width"],got["height"]),(640,180))
-            self.assertAlmostEqual(got["duration"],3,delta=.35)
+            self.assertAlmostEqual(got["duration"],3/1.20,delta=.35)
 
     def test_silence_detection_trim_and_av_sync(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -353,7 +343,7 @@ class IntegrationTests(unittest.TestCase):
             command=main.render_command("ffmpeg",source,info,0,6,settings,[],output,
                                         audio_pauses=clip_pauses)
             main.run_capture(command)
-            main.verify_output("ffprobe",output,info,settings,main.kept_duration(keep))
+            main.verify_output("ffprobe",output,info,settings,main.kept_duration(keep)/1.20)
 
     def test_real_demo_effects_in_export_and_repeat(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -371,7 +361,7 @@ class IntegrationTests(unittest.TestCase):
                 out=folder/name
                 main.run_capture(main.render_command("ffmpeg",source,info,1,26,configuration,[],out,
                                                      audio_pauses=pauses))
-                main.verify_output("ffprobe",out,info,configuration,22 if pauses else 25)
+                main.verify_output("ffprobe",out,info,configuration,(22 if pauses else 25)/1.20)
                 return out
             def samples(path):
                 pcm=subprocess.check_output(["ffmpeg","-v","error","-i",str(path),"-vn",
@@ -385,9 +375,9 @@ class IntegrationTests(unittest.TestCase):
             # Compare each exported sound to the actual lossless source, not
             # merely to another output (which could repeat the wrong sound).
             reference=samples(main.SFX_ASSET)
-            for t in range(0,24,2):
+            for t in range(0,20):
                 a,b=int(t*44100),int((t+.95)*44100)
-                expected=reference[a%len(reference):a%len(reference)+b-a]
+                expected=reference[:b-a]
                 actual=[x-y for x,y in zip(on[a:b],off[a:b])]
                 power=sum(x*x for x in expected)
                 gain=sum(x*y for x,y in zip(expected,actual))/power
@@ -401,6 +391,34 @@ class IntegrationTests(unittest.TestCase):
             export("trimmed-normalized.mp4",replace(settings,remove_silence=True,silence_margin=0,
                    silence_keep=0,normalize_audio=True), [(5,8)])
 
+    def test_multiple_cuts_all_audio_modes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source=Path(folder)/"source.mp4"
+            main.run_capture(["ffmpeg","-v","error","-y","-f","lavfi","-i",
+                "testsrc2=s=160x90:r=24:d=12","-f","lavfi","-i",
+                "sine=frequency=440:duration=12","-c:v","libx264","-c:a","aac",str(source)])
+            info=main.probe_media("ffprobe",source)
+            for normalize, sfx in ((False, False),(True,False),(False,True),(True,True)):
+                with self.subTest(normalize=normalize,sfx=sfx):
+                    config=main.Settings("original","720",False,False,False,1,"crop",
+                        normalize_audio=normalize,sound_effects=sfx,
+                        silence_margin=0,silence_keep=0,visual="Sin mejora")
+                    out=Path(folder)/"output.mp4"
+                    command=main.render_command("ffmpeg",source,info,0,12,config,[],out,
+                                                audio_pauses=[(2,4),(6,8)])
+                    main.run_capture(command)
+                    main.verify_output("ffprobe",out,info,config,8/1.20)
+
+    def test_kinetic_overlay_is_rendered_and_optional(self):
+        info={"width":160,"height":90,"fps":"12","video_index":0,"audio":False}
+        def frame(enabled):
+            vf=main.make_video_filter(info,"vertical","720",False,False,False,1,"fit",0,5,[],
+                                      color=False,like_heart=False,kinetic_lines=enabled)
+            return subprocess.check_output(["ffmpeg","-v","error","-f","lavfi","-i",
+                "color=black:s=160x90:r=12:d=5","-vf",vf+",select='gte(t,3.1)'",
+                "-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","-threads","1","-"])
+        self.assertNotEqual(frame(True),frame(False))
+
     def test_silent_video(self):
         with tempfile.TemporaryDirectory() as folder:
             source=Path(folder)/"silent.mp4"
@@ -411,10 +429,11 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(main.analyze_signals("ffmpeg",source,info,True)[1],{})
             settings=main.Settings("vertical","720",False,False,False,15,"crop")
             main.run_capture(main.render_command("ffmpeg",source,info,0,2,settings,[],output))
-            main.verify_output("ffprobe",output,info,settings,2)
+            main.verify_output("ffprobe",output,info,settings,2/1.20)
             self.assertFalse(main.probe_media("ffprobe",output)["audio"])
 
 
 if __name__=="__main__":
     unittest.main()
+
 
