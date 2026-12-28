@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 20
+RENDER_VERSION = 21
 
 
 def find_executable(name):
@@ -507,11 +507,11 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
     if zoom:
         pulse = f"if(gte(in_time,{step})*lt(mod(in_time-{step},{step}),1.2),sin(PI*mod(in_time-{step},{step})/1.2),0)"
         filters.append(f"fps={info['fps']}")
-        filters.append(f"zoompan=z='1+0.07*({pulse})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={w}x{h}:fps={info['fps']}")
+        filters.append(f"zoompan=z='1+0.22*({pulse})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={w}x{h}:fps={info['fps']}")
     if glitch:
-        filters.append(f"rgbashift=rh=5:bh=-5:enable='{periodic(0.22)}'")
+        filters.append(f"rgbashift=rh=12:bh=-12:enable='{periodic(0.22)}'")
     if settings_flash:
-        filters.append(f"eq=brightness=0.10:enable='{periodic(0.18)}'")
+        filters.append(f"eq=brightness=0.18:enable='{periodic(0.18)}'")
     if settings_hue:
         filters.append(f"hue=h='18':s=1.08:enable='{periodic(0.70,0.15)}'")
     if settings_vignette:
@@ -629,14 +629,22 @@ QUALITY_PROFILES = {
 
 
 def pitch_sections(duration):
-    """Two brief tonal accents on the edited timeline; remaining audio is dry."""
-    if duration < 4:
-        return [(0.0, duration, 0)]
-    width = min(1.4, duration / 8)
-    low, high = duration / 3, duration * 2 / 3
-    return [(0, low, 0), (low, low + width, -3),
-            (low + width, high, 0), (high, high + width, 3),
-            (high + width, duration, 0)]
+    """Alternate strong pitch accents every six seconds on the final timeline."""
+    sections=[]
+    cursor=0.0
+    start=.8
+    index=0
+    while start < duration:
+        if start > cursor:
+            sections.append((cursor,start,0))
+        end=min(duration,start+1.0)
+        sections.append((start,end,-5.5 if index%2==0 else 5.5))
+        cursor=end
+        start+=6.0
+        index+=1
+    if cursor < duration:
+        sections.append((cursor,duration,0))
+    return sections
 
 
 def programme_audio_graph(source, normalize, duration, pitch=False, output="[original]"):
