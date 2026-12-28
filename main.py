@@ -290,6 +290,28 @@ def build_highlights(duration, target, scenes, levels, limit):
     return sorted(picked)
 
 
+def export_session_data(video, plan, settings):
+    """Stable session identity used to decide whether existing Shorts are reusable."""
+    source_stat=video.stat()
+    return {
+        "source": str(video.resolve()),
+        "source_size": source_stat.st_size,
+        "source_mtime_ns": source_stat.st_mtime_ns,
+        "plan": [[round(a,6),round(b,6)] for a,b in plan],
+        "settings": settings.__dict__,
+    }
+
+def export_manifest_path(video, output):
+    return output / ("." + safe_stem(video) + "_autoshort_session.json")
+
+def matching_export_session(video, output, plan, settings):
+    manifest=export_manifest_path(video,output)
+    try:
+        previous=json.loads(manifest.read_text(encoding="utf-8"))
+        return previous == export_session_data(video,plan,settings)
+    except (OSError,ValueError,TypeError):
+        return False
+
 def safe_stem(path):
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in Path(path).stem)[:80] or "video"
 
@@ -672,6 +694,7 @@ class AutoShortApp:
         self.progress = tk.DoubleVar()
         self.events = queue.Queue()
         self.auto_export_after_plan = False
+        self.resume_after_plan = False
         self.remove_silence = tk.BooleanVar(value=True)
         self.silence_min = tk.StringVar(value="1.0")
         self.silence_keep = tk.StringVar(value="0.25")
@@ -720,6 +743,7 @@ class AutoShortApp:
         ttk.Combobox(quick,textvariable=self.resolution,values=("720","1080"),state="readonly",width=8).grid(row=0,column=5,sticky="w",padx=8)
         row=ttk.Frame(outer); row.pack(fill="x",pady=(2,8))
         self.generate_button=ttk.Button(row,text="GENERAR SHORTS",style="Primary.TButton",command=self.generate); self.generate_button.pack(side="left")
+        self.resume_button=ttk.Button(row,text="REANUDAR EXPORTACIÓN",command=self.resume,state="disabled"); self.resume_button.pack(side="left",padx=6)
         self.pause_button=ttk.Button(row,text="Pausar",command=self.pause,state="disabled"); self.pause_button.pack(side="left",padx=6)
         self.cancel_button=ttk.Button(row,text="Cancelar",command=self.cancel,state="disabled"); self.cancel_button.pack(side="left")
         ttk.Button(row,text="Abrir salida",command=self.open_output).pack(side="right")
@@ -777,6 +801,20 @@ class AutoShortApp:
         if not self.output.get().strip(): self.output.set(str(Path(self.video.get().strip().strip(chr(34))).parent/"AutoShort_Output"))
         self.auto_export_after_plan=True
         self.create_plan()
+    def resume(self):
+        """Rebuild the plan, then resume only if the saved session matches exactly."""
+        if self.busy:
+            return
+        if not self.video.get().strip():
+            self.choose_video()
+        if not self.video.get().strip():
+            return
+        if not self.output.get().strip():
+            self.output.set(str(Path(self.video.get().strip().strip(chr(34))).parent/"AutoShort_Output"))
+        self.auto_export_after_plan=False
+        self.resume_after_plan=True
+        self.status.set("Comprobando la sesión guardada y reconstruyendo el plan para reanudar...")
+        self.create_plan()
 
     def key(self):
         return tuple(v.get() for v in (self.video,self.duration,self.cut_mode,self.tolerance,self.highlights))
@@ -820,6 +858,7 @@ class AutoShortApp:
         self.busy = busy
         valid = bool(self.cut_plan) and self.plan_key == self.key()
         self.generate_button.configure(state="disabled" if busy else "normal")
+        self.resume_button.configure(state="normal" if not busy and bool(self.video.get().strip()) else "disabled")
         for b in self.review_buttons:
             b.configure(state="normal" if not busy and valid else "disabled")
         self.pause_button.configure(state="normal" if exporting else "disabled")
@@ -934,7 +973,7 @@ class AutoShortApp:
                 self.events.put(("error",str(exc)))
         threading.Thread(target=work,daemon=True).start()
 
-    def export(self):
+    def export(self,resume_only=False):
         if self.busy or not self.cut_plan or self.plan_key != self.key():
             return
         settings = self.settings()
@@ -944,6 +983,16 @@ class AutoShortApp:
             output = Path(self.output.get().strip() or self.plan_video.parent/"AutoShort_Output")
             output.mkdir(parents=True,exist_ok=True)
             self.output.set(str(output))
+            if resume_only and not matching_export_session(self.plan_video,output,self.cut_plan,settings):
+                self.resume_after_plan=False
+                messagebox.showwarning(
+                    "No hay una sesión compatible",
+                    "No se encontró una sesión anterior con el mismo vídeo, plan y configuración.\\n\\n"
+                    "No se sobrescribió ningún Short. Usa GENERAR SHORTS para iniciar una exportación nueva."
+                )
+                self.status.set("No existe una sesión compatible para reanudar.")
+                self.update_controls(False)
+                return
         except ImportError:
             messagebox.showerror("AutoShort","Para encuadre smart instala: py -m pip install opencv-python")
             return
@@ -955,7 +1004,8 @@ class AutoShortApp:
         self.update_controls(True,True)
         self.progress.set(0)
         self.set_count(0,len(self.cut_plan))
-        self.status.set("Preparando exportación; se omitirán Shorts ya terminados y verificados.")
+        self.status.set("Reanudando: se verificarán y conservarán los Shorts ya terminados." if resume_only else "Preparando exportación; se omitirán Shorts ya terminados y verificados.")
+        self.resume_after_plan=False
         threading.Thread(target=self.export_worker,args=(self.plan_video,output,list(self.cut_plan),self.info,list(self.scenes),settings),daemon=True).start()
         return
         # La exportación se ejecuta en segundo plano.
@@ -987,15 +1037,8 @@ class AutoShortApp:
     def export_worker(self,video,output,plan,info,scenes,settings):
         partial_files = []
         try:
-            manifest = output / f".{safe_stem(video)}_autoshort_session.json"
-            source_stat = video.stat()
-            session = {
-                "source": str(video.resolve()),
-                "source_size": source_stat.st_size,
-                "source_mtime_ns": source_stat.st_mtime_ns,
-                "plan": [[round(a, 6), round(b, 6)] for a, b in plan],
-                "settings": settings.__dict__,
-            }
+            manifest = export_manifest_path(video,output)
+            session = export_session_data(video,plan,settings)
             resume_allowed = False
             if manifest.exists():
                 try:
@@ -1123,7 +1166,9 @@ class AutoShortApp:
                         self.set_count(0,len(plan))
                         self.status.set(f"Plan listo: {len(plan)} Shorts; iniciando exportación automática.")
                         self.detail.set("Cortes fijos y efectos predeterminados activados.")
-                        if self.auto_export_after_plan:
+                        if self.resume_after_plan:
+                            self.root.after(150,lambda:self.export(resume_only=True))
+                        elif self.auto_export_after_plan:
                             self.auto_export_after_plan=False
                             self.root.after(150,self.export)
                     else:
