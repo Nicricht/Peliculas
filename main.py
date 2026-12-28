@@ -714,8 +714,12 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                 "-crf",str(QUALITY_PROFILES[settings.quality][1]),"-pix_fmt","yuv420p","-c:a","aac","-b:a","320k"]
     if use_sfx:
         command += ["-ar","44100","-ac","2"]
-    if info["audio"] and settings.normalize_audio and not (trim_silence or use_sfx):
-        command += ["-af","loudnorm=I=-16:TP=-1.5:LRA=11","-ar","48000"]
+    if info["audio"] and not (trim_silence or use_sfx):
+        audio_filters = ["atempo=1.20"]
+        if settings.normalize_audio:
+            audio_filters.append("loudnorm=I=-16:TP=-1.5:LRA=11")
+            command += ["-ar","48000"]
+        command += ["-af", ",".join(audio_filters)]
     command += ["-t",f"{output_audio_duration:.6f}","-movflags","+faststart","-progress","pipe:1",str(destination)]
     return command
 
