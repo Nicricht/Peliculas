@@ -126,13 +126,14 @@ class OtherTests(unittest.TestCase):
         self.assertFalse(plan[-1]["quiet"])
         self.assertFalse(ce.plan_hybrid(ce.Rhythm(0,(),()),6,30,[],"Suave")[0])
 
-    def test_original_voice_pitch_changes_three_per_ten_seconds(self):
-        graph,events=ce.voice_pitch_filter(20)
-        self.assertEqual(len(events),6)
+    def test_original_voice_pitch_changes_every_six_seconds(self):
+        graph,events=ce.voice_pitch_filter(20,interval=6.0,count=1,
+                                           effect_length=1.0,semitones=5.5)
+        self.assertEqual(len(events),4)
         self.assertEqual([e["direction"] for e in events],
-                         ["grave","agudo","grave","agudo","grave","agudo"])
-        self.assertAlmostEqual(events[1]["start"]-events[0]["start"],10/3,places=3)
-        self.assertTrue(all(e["semitones"] in (-3.0,3.0) for e in events))
+                         ["grave","agudo","grave","agudo"])
+        self.assertAlmostEqual(events[1]["start"]-events[0]["start"],6.0,places=3)
+        self.assertTrue(all(e["semitones"] in (-5.5,5.5) for e in events))
         self.assertIn("asetrate=48000*",graph)
         self.assertIn("atempo=",graph)
         self.assertIn("concat=n=",graph)
