@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 3
+RENDER_VERSION = 4
 
 
 def find_executable(name):
@@ -570,12 +570,15 @@ QUALITY_PROFILES = {
 
 
 def mixed_audio_graph(source, normalize):
-    """Mix the actual demo asset on the edited timeline, preserving the dialogue."""
-    graph = ("[1:a:0]adelay=2000:all=1,volume=0.85[effects];"
-             f"{source}[effects]amix=inputs=2:duration=first:normalize=0,"
-             "alimiter=limit=0.89:level=0:latency=1")
+    """Mix approved effects without changing their level, timing, pitch or dynamics.
+
+    The asset already contains the intended spacing between effects. Do not add
+    another delay or per-track gain. A post-mix limiter reshapes their transients.
+    """
+    graph = f"{source}[1:a:0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0"
     if normalize:
-        graph += ",loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000"
+        # Normalization is explicit and applies only when the user enables it.
+        graph += ",loudnorm=I=-16:TP=-1.5:LRA=11"
     return graph + "[aout]"
 
 

@@ -38,6 +38,14 @@ class PlanningTests(unittest.TestCase):
 
 
 class SoundEffectTests(unittest.TestCase):
+    def test_effect_mix_does_not_delay_attenuate_or_limit_effect_track(self):
+        graph = main.mixed_audio_graph("[0:a:0]", False)
+        self.assertIn("[0:a:0][1:a:0]amix=", graph)
+        self.assertIn("normalize=0", graph)
+        self.assertNotIn("adelay", graph)
+        self.assertNotIn("volume=", graph)
+        self.assertNotIn("alimiter", graph)
+
     def test_selected_asset_is_present_and_unchanged(self):
         self.assertTrue(main.SFX_ASSET.is_file())
         self.assertEqual(hashlib.sha256(main.SFX_ASSET.read_bytes()).hexdigest(),
