@@ -585,7 +585,9 @@ def build_sound_effect_expression(duration):
     terms = []
     for start, length, sound in events:
         x = "mod(t-{:.3f},20)".format(start)
-        waveform = sound.format(x=x)
+        # Replace the standalone mathematical variable x only. Using
+        # str.format() here is incorrect because these formulas contain bare x.
+        waveform = re.sub(r"\\bx\\b", "({})".format(x), sound)
         terms.append("(gte(t,{start:.3f})*between({x},0,{length:.3f})*{wave})".format(
             start=start, x=x, length=length, wave=waveform))
     return "+".join(terms)
