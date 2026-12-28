@@ -620,6 +620,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                     "aevalsrc=exprs='"+expression+"':s=48000"]
     layered = settings.visual == "Profesional"
     trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
+    audio_in_graph = False
     if trim_silence:
         intervals=build_keep_intervals(end-start,audio_pauses,settings.silence_min,settings.silence_keep,settings.silence_margin)
         intervals=align_intervals_to_frames(intervals,info.get('fps','30'))
@@ -641,7 +642,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         else:
             parts.append("[vcat]{}[out]".format(vf))
         if use_sfx:
-            parts.append("[acat][1:a:0]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]")
+            parts.append("[acat][1:a:0]amix=inputs=2:duration=first:weights='1 0.85':normalize=0,alimiter=limit=0.98:level=0[aout]")
         command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[aout]" if use_sfx else "[acat]"]
     elif compare:
         before = make_video_filter(info, settings.output_format, settings.resolution,
@@ -665,15 +666,18 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered];" +
                "[layered]{}[out]".format(vf))
         if use_sfx:
-            graph += ";[0:a:0][1:a:0]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]"
+            graph += ";[0:a:0][1:a:0]amix=inputs=2:duration=first:weights='1 0.85':normalize=0,alimiter=limit=0.98:level=0[aout]"
+            audio_in_graph = True
         command += ["-filter_complex_threads","2","-filter_complex",graph,
                     "-map","[out]"]
+        if audio_in_graph:
+            command += ["-map","[aout]"]
     else:
         command += ["-map","0:{}".format(info.get("video_index")),"-filter_threads","2","-vf",vf]
     if not trim_silence:
-        if use_sfx:
-            command += ["-filter_complex","[0:a:0][1:a:0]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]","-map","[aout]"]
-        else:
+        if use_sfx and not audio_in_graph:
+            command += ["-filter_complex","[0:a:0]anull[original];[1:a:0]volume=1.8[effects];[original][effects]amix=inputs=2:duration=first:weights='1 0.85':normalize=0,alimiter=limit=0.98:level=0[aout]","-map","[aout]"]
+        elif not use_sfx:
             command += ["-map","0:a:0?"]
     command += ["-sn","-dn","-c:v","libx264","-preset",QUALITY_PROFILES[settings.quality][0],
                 "-crf",str(QUALITY_PROFILES[settings.quality][1]),"-pix_fmt","yuv420p","-c:a","aac","-b:a","192k"]
