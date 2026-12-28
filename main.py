@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 7
+RENDER_VERSION = 8
 
 
 def find_executable(name):
@@ -483,7 +483,7 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
                       denoise=False, deband=False, color=True, visual="Adaptativo",
                       intensity="Moderada", metrics=None, settings_flash=False,
                       settings_hue=False, settings_vignette=False, settings_sharpen=False,
-                      dvd_bounce=False):
+                      dvd_bounce=False, like_heart=True):
     w,h = dimensions(info, output_format, resolution)
     restore, finish = visual_filters(visual if color else "Sin mejora", intensity,
                                      metrics, denoise, deband,
@@ -529,11 +529,31 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         enable = "+".join(f"between(t,{t:.4f},{t+1.1:.4f})" for t in times)
         filters.append(f"unsharp=5:5:0.65:5:5:0.0:enable='{enable}'")
     filters.extend(finish)
+    # Extra cinematic overlays on staggered intervals, distinct from zoom/glitch.
+    if output_format == "vertical":
+        # A moving light streak sweeps across the frame every 9 seconds.
+        filters.append("drawbox=x=0:y='mod(t*ih/1.15,ih)':w=iw:h='max(3,ih*0.035)':color=white@0.20:t=fill:enable='lt(mod(t,9),1.15)'")
+        # A brief edge frame pulse adds a second, different visual accent.
+        filters.append("drawbox=x=iw*0.012:y=ih*0.012:w=iw*0.976:h=ih*0.976:color=white@0.42:t=5:enable='lt(mod(t+4.5,13),0.22)'")
+    if like_heart and output_format == "vertical":
+        # Heart sits in the right-side interaction rail used by vertical Shorts.
+        symbol_fonts = [
+            Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "seguisym.ttf",
+            Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "arial.ttf",
+            Path("C:/Windows/Fonts/seguisym.ttf"),
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        ]
+        symbol_font = next((p for p in symbol_fonts if p.is_file()), None)
+        if symbol_font is None:
+            raise RuntimeError("No se encontró una fuente compatible para el corazón.")
+        symbol_file = str(symbol_font).replace("\\\\", "/").replace(":", r"\\:")
+        filters.append("drawbox=x=iw*0.855:y=ih*0.405:w=iw*0.105:h=ih*0.075:color=black@0.32:t=fill")
+        filters.append("drawtext=fontfile='{}':text='♥':fontsize={}:fontcolor=0xFF315B:borderw=2:bordercolor=black@0.75:shadowcolor=black@0.7:shadowx=2:shadowy=2:x='iw*0.878':y='ih*0.407'".format(symbol_file, max(30, round(h*0.075))))
     if dvd_bounce:
         # Original AUTO wordmark, not the copyrighted DVD screensaver logo.
         speed = 210.0
-        box_w = max(90, round(w * 0.22))
-        box_h = max(42, round(h * 0.095))
+        box_w = max(130, round(w * 0.34))
+        box_h = max(58, round(h * 0.14))
         span_x = max(1, w - box_w)
         span_y = max(1, h - box_h)
         x_expr = f"({span_x})-abs(mod(t*{speed:.1f},2*{span_x})-{span_x})"
@@ -552,7 +572,7 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         if font_path is None:
             raise RuntimeError("No se encontró una fuente compatible para el logo flotante.")
         fontfile = str(font_path).replace("\\", "/").replace(":", r"\:")
-        filters.append("drawtext=fontfile='{}':text='AUTO':fontsize={}:fontcolor_expr='{}':borderw=3:bordercolor=black@0.75:shadowcolor=black@0.65:shadowx=3:shadowy=3:x='{}':y='{}':box=1:boxcolor=black@0.18:boxborderw=9".format(fontfile, max(24, round(w * 0.055)), color_expr, x_expr, y_expr))
+        filters.append("drawtext=fontfile='{}':text='AUTO':fontsize={}:fontcolor_expr='{}':borderw=3:bordercolor=black@0.75:shadowcolor=black@0.65:shadowx=3:shadowy=3:x='{}':y='{}':box=1:boxcolor=black@0.18:boxborderw=9".format(fontfile, max(38, round(w * 0.085)), color_expr, x_expr, y_expr))
     return ",".join(filters)
 
 
@@ -616,7 +636,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                            start, end, scenes, anchors,
                            settings.denoise, settings.deband, True, settings.visual, settings.intensity, metrics,
                            settings.effect_flash, settings.effect_hue, settings.effect_vignette, settings.effect_sharpen,
-                           settings.effect_dvd_bounce)
+                           settings.effect_dvd_bounce, True)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-t",f"{end-start:.6f}","-i",str(video)]
     layered = settings.visual == "Profesional"
     trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
