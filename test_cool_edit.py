@@ -126,6 +126,17 @@ class OtherTests(unittest.TestCase):
         self.assertFalse(plan[-1]["quiet"])
         self.assertFalse(ce.plan_hybrid(ce.Rhythm(0,(),()),6,30,[],"Suave")[0])
 
+    def test_original_voice_pitch_changes_three_per_ten_seconds(self):
+        graph,events=ce.voice_pitch_filter(20)
+        self.assertEqual(len(events),6)
+        self.assertEqual([e["direction"] for e in events],
+                         ["grave","agudo","grave","agudo","grave","agudo"])
+        self.assertAlmostEqual(events[1]["start"]-events[0]["start"],10/3,places=3)
+        self.assertTrue(all(e["semitones"] in (-3.0,3.0) for e in events))
+        self.assertIn("asetrate=48000*",graph)
+        self.assertIn("atempo=",graph)
+        self.assertIn("concat=n=",graph)
+
     def test_license_and_validation(self):
         with self.assertRaises(ValueError): ce.Options().validate()
         with self.assertRaises(ValueError): ce.Options(license_note="own",fps=25).validate()
