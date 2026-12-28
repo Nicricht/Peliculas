@@ -567,22 +567,22 @@ QUALITY_PROFILES = {
 
 
 def build_sound_effect_expression(duration):
-    """Warm cinematic-style synthetic accents, rotating every two seconds."""
-    # Additive, harmonically rich envelopes avoid the piercing single-sine beeps
-    # used by the previous version. Six designs repeat every 12 seconds.
+    """Restrained cinematic accents: low impacts and atmospheric sweeps, every 2s."""
+    # Avoid playful beeps, bright arpeggios and cartoon-like pitches.
+    # The palette stays mostly in the low/mid range with soft attack/release.
     events = (
-        (2.0, 0.82,
-         "0.055*(sin(2*PI*(82+115*x)*x)+0.48*sin(2*PI*164*x)+0.22*sin(2*PI*246*x))*pow(max(0,sin(PI*x/0.82)),2)"),
-        (4.0, 0.72,
-         "0.10*(sin(2*PI*52*x)+0.42*sin(2*PI*104*x)+0.18*sin(2*PI*156*x))*exp(-5.5*x)"),
-        (6.0, 0.62,
-         "0.045*(sin(2*PI*392*x)+0.55*sin(2*PI*494*x)+0.28*sin(2*PI*659*x))*exp(-4.2*x)"),
-        (8.0, 0.38,
-         "0.035*(sin(2*PI*740*x)+0.35*sin(2*PI*1110*x)+0.18*sin(2*PI*1480*x))*exp(-9*x)"),
-        (10.0, 0.82,
-         "0.05*(sin(2*PI*(620-390*x)*x)+0.42*sin(2*PI*(310-195*x)*x)+0.18*sin(2*PI*155*x))*pow(max(0,sin(PI*x/0.82)),2)"),
-        (12.0, 0.70,
-         "0.045*(sin(2*PI*110*x)+0.35*sin(2*PI*220*x)+0.22*sin(2*PI*330*x)+0.16*sin(2*PI*440*x))*exp(-3.8*x)"),
+        (2.0, 0.90,
+         "0.12*(sin(2*PI*46*x)+0.34*sin(2*PI*92*x)+0.16*sin(2*PI*138*x))*exp(-4.0*x)"),
+        (4.0, 0.95,
+         "0.075*(sin(2*PI*(72+38*x)*x)+0.28*sin(2*PI*72*x))*pow(max(0,sin(PI*x/0.95)),2)"),
+        (6.0, 0.80,
+         "0.065*(sin(2*PI*110*x)+0.30*sin(2*PI*165*x)+0.18*sin(2*PI*220*x))*exp(-3.2*x)"),
+        (8.0, 0.90,
+         "0.085*(sin(2*PI*38*x)+0.25*sin(2*PI*57*x))*exp(-3.0*x)"),
+        (10.0, 1.00,
+         "0.07*(sin(2*PI*(180-105*x)*x)+0.24*sin(2*PI*(90-52*x)*x))*pow(max(0,sin(PI*x/1.00)),2)"),
+        (12.0, 0.85,
+         "0.06*(sin(2*PI*55*x)+0.32*sin(2*PI*82.5*x)+0.14*sin(2*PI*110*x))*exp(-2.8*x)"),
     )
     terms = []
     for start, length, sound in events:
