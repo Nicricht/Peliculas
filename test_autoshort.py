@@ -33,14 +33,17 @@ class PlanningTests(unittest.TestCase):
 
 
 class SoundEffectTests(unittest.TestCase):
-    def test_sound_effects_are_scheduled_every_three_seconds(self):
+    def test_sound_effects_are_scheduled_every_two_seconds(self):
         expression=main.build_sound_effect_expression(20)
-        self.assertIn("between(t,3.000,3.800)",expression)
-        self.assertIn("between(t,6.000,6.600)",expression)
-        self.assertIn("between(t,9.000,9.400)",expression)
-        self.assertIn("between(t,12.000,12.200)",expression)
-        self.assertIn("between(t,15.000,15.700)",expression)
-        self.assertIn("between(t,18.000,18.480)",expression)
+        self.assertIn("between(t,2.000,2.800)",expression)
+        self.assertIn("between(t,4.000,4.600)",expression)
+        self.assertIn("between(t,6.000,6.400)",expression)
+        self.assertIn("between(t,8.000,8.200)",expression)
+        self.assertIn("between(t,10.000,10.700)",expression)
+        self.assertIn("between(t,12.000,12.480)",expression)
+        self.assertIn("between(t,14.000,14.800)",expression)
+        self.assertIn("between(t,16.000,16.600)",expression)
+        self.assertIn("between(t,18.000,18.400)",expression)
 
 class ResumeSessionTests(unittest.TestCase):
     def test_matching_manifest_allows_resume(self):
