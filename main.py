@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 11
+RENDER_VERSION = 12
 
 
 def find_executable(name):
@@ -497,27 +497,25 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
     if mirror:
         filters.append("hflip")
     times = effect_times(start,end,interval,scenes)
-    ztimes = times if zoom else []
-    gtimes = times if glitch else []
-    if zoom and ztimes:
-        bumps = "+".join(f"if(between(in_time,{t:.4f},{t+1.2:.4f}),sin(PI*(in_time-{t:.4f})/1.2),0)" for t in ztimes)
+    # Compact periodic expressions keep filter size constant for long videos.
+    step = max(1, int(interval))
+    periodic = lambda duration, offset=0: (
+        f"gte(t,{step})*lt(mod(t-{step-offset},{step}),{duration})"
+    )
+    if zoom:
+        pulse = f"if(gte(in_time,{step})*lt(mod(in_time-{step},{step}),1.2),sin(PI*mod(in_time-{step},{step})/1.2),0)"
         filters.append(f"fps={info['fps']}")
-        filters.append(f"zoompan=z='1+0.07*({bumps})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={w}x{h}:fps={info['fps']}")
-    if glitch and gtimes:
-        enable = "+".join(f"between(t,{t:.4f},{t+.22:.4f})" for t in gtimes)
-        filters.append(f"rgbashift=rh=5:bh=-5:enable='{enable}'")
-    if settings_flash and times:
-        enable = "+".join(f"between(t,{t:.4f},{t+.18:.4f})" for t in times)
-        filters.append(f"eq=brightness=0.10:enable='{enable}'")
-    if settings_hue and times:
-        enable = "+".join(f"between(t,{t+.15:.4f},{t+.85:.4f})" for t in times)
-        filters.append(f"hue=h='18':s=1.08:enable='{enable}'")
-    if settings_vignette and times:
-        enable = "+".join(f"between(t,{t:.4f},{t+1.0:.4f})" for t in times)
-        filters.append(f"vignette=angle=PI/5:enable='{enable}'")
-    if settings_sharpen and times:
-        enable = "+".join(f"between(t,{t:.4f},{t+1.1:.4f})" for t in times)
-        filters.append(f"unsharp=5:5:0.65:5:5:0.0:enable='{enable}'")
+        filters.append(f"zoompan=z='1+0.07*({pulse})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={w}x{h}:fps={info['fps']}")
+    if glitch:
+        filters.append(f"rgbashift=rh=5:bh=-5:enable='{periodic(0.22)}'")
+    if settings_flash:
+        filters.append(f"eq=brightness=0.10:enable='{periodic(0.18)}'")
+    if settings_hue:
+        filters.append(f"hue=h='18':s=1.08:enable='{periodic(0.70,0.15)}'")
+    if settings_vignette:
+        filters.append(f"vignette=angle=PI/5:enable='{periodic(1.0)}'")
+    if settings_sharpen:
+        filters.append(f"unsharp=5:5:0.65:5:5:0.0:enable='{periodic(1.1)}'")
     filters.extend(finish)
     # Extra cinematic overlays on staggered intervals, distinct from zoom/glitch.
     if output_format == "vertical":
