@@ -524,11 +524,12 @@ def voice_pitch_filter(duration, interval=10.0, count=3, effect_length=.82, semi
     for e in events:
         boundaries.add(e["start"]); boundaries.add(e["end"])
     points=sorted(boundaries)
+    segments=[(a,b) for a,b in zip(points,points[1:]) if b-a>=.005]
     parts=[]
     labels=[]
-    for i,(a,b) in enumerate(zip(points,points[1:])):
-        if b-a < .005:
-            continue
+    split_outputs="".join(f"[voice_src{i}]" for i in range(len(segments)))
+    parts.append(f"[voice_in]asplit={len(segments)}{split_outputs}")
+    for i,(a,b) in enumerate(segments):
         active=next((e for e in events if e["start"] <= a+.0001 and e["end"] >= b-.0001),None)
         label=f"vp{i}"
         filters=[f"atrim=start={a:.6f}:end={b:.6f}","asetpts=PTS-STARTPTS"]
@@ -537,7 +538,7 @@ def voice_pitch_filter(duration, interval=10.0, count=3, effect_length=.82, semi
             filters += [f"asetrate=48000*{factor:.9f}","aresample=48000",
                         f"atempo={1/factor:.9f}"]
         filters.append("aformat=sample_rates=48000:channel_layouts=stereo")
-        parts.append(f"[voice_in]{','.join(filters)}[{label}]")
+        parts.append(f"[voice_src{i}]{','.join(filters)}[{label}]")
         labels.append(f"[{label}]")
     graph=";".join(parts)+";"+"".join(labels)+f"concat=n={len(labels)}:v=0:a=1[voice]"
     return graph,events
