@@ -32,6 +32,44 @@ class PlanningTests(unittest.TestCase):
         self.assertTrue(all(b-a>=11 for a,b in zip(times,times[1:])))
 
 
+class ResumeSessionTests(unittest.TestCase):
+    def test_matching_manifest_allows_resume(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            video=root/"source.mp4"
+            video.write_bytes(b"source-video")
+            output=root/"output"
+            output.mkdir()
+            settings=main.Settings("vertical","720",False,True,True,3,"crop")
+            plan=[(0.0,60.0),(60.0,120.0)]
+            manifest=main.export_manifest_path(video,output)
+            manifest.write_text(__import__("json").dumps(main.export_session_data(video,plan,settings)),encoding="utf-8")
+            self.assertTrue(main.matching_export_session(video,output,plan,settings))
+
+    def test_changed_settings_reject_resume(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            video=root/"source.mp4"
+            video.write_bytes(b"source-video")
+            output=root/"output"
+            output.mkdir()
+            original=main.Settings("vertical","720",False,True,True,3,"crop")
+            changed=main.Settings("vertical","1080",False,True,True,3,"crop")
+            plan=[(0.0,60.0)]
+            main.export_manifest_path(video,output).write_text(
+                __import__("json").dumps(main.export_session_data(video,plan,original)),encoding="utf-8")
+            self.assertFalse(main.matching_export_session(video,output,plan,changed))
+
+    def test_missing_manifest_rejects_resume(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            video=root/"source.mp4"
+            video.write_bytes(b"source-video")
+            output=root/"output"
+            output.mkdir()
+            settings=main.Settings("vertical","720",False,True,True,3,"crop")
+            self.assertFalse(main.matching_export_session(video,output,[(0.0,60.0)],settings))
+
 class DialogueCutTests(unittest.TestCase):
     def test_cuts_inside_pause_not_in_dialogue(self):
         plan = main.build_dialogue_cut_plan(
