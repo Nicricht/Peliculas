@@ -1329,7 +1329,7 @@ class AutoShortApp:
                     locked.append(path.name)
             message=str(exc)
             if locked:
-                message += "\\nWindows mantiene abiertos estos temporales; ciérralos manualmente cuando termine el proceso: "+", ".join(locked)
+                message += "\nWindows mantiene abiertos estos temporales; ciérralos manualmente cuando termine el proceso: "+", ".join(locked)
             self.events.put(("error",message))
 
     def set_count(self,created,total):
