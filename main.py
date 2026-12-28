@@ -567,39 +567,23 @@ QUALITY_PROFILES = {
 
 
 def build_sound_effect_expression(duration):
-    """Generate varied original SFX with low, high, rising and falling pitch."""
-    events=[]
-    t=2.0
-    gap=2.0
-    index=0
-    while t < duration-2:
-        events.append((t,index%6))
-        t += gap
-        index += 1
-    expression="0"
-    for event_start,kind in reversed(events):
-        x="(t-{:.3f})".format(event_start)
-        if kind==0:  # rising airy whoosh: low to high
-            sound="0.10*sin(2*PI*(110+650*{x})*{x})*pow(max(0,sin(PI*{x}/0.80)),2)".format(x=x)
-            length=0.80
-        elif kind==1:  # deep bass impact
-            sound="0.15*sin(2*PI*48*{x})*exp(-8*{x})".format(x=x)
-            length=0.60
-        elif kind==2:  # bright rising digital chirp
-            sound="0.075*sin(2*PI*(650+900*{x})*{x})*exp(-10*{x})".format(x=x)
-            length=0.40
-        elif kind==3:  # high percussive tick
-            sound="0.085*sin(2*PI*1450*{x})*exp(-24*{x})".format(x=x)
-            length=0.20
-        elif kind==4:  # falling pitch sweep: high to low
-            sound="0.095*sin(2*PI*(1050-720*{x})*{x})*pow(max(0,sin(PI*{x}/0.70)),2)".format(x=x)
-            length=0.70
-        else:  # alternating low/high two-note accent
-            sound="0.075*sin(2*PI*(if(lt(mod({x},0.16),0.08),95,760))*{x})*exp(-5*{x})".format(x=x)
-            length=0.48
-        expression="if(between(t,{:.3f},{:.3f}),{}, {})".format(
-            event_start,event_start+length,sound,expression)
-    return expression
+    """Compact periodic SFX expression: six sounds, one every 2 seconds."""
+    # Each effect repeats every 12 seconds. The six start offsets rotate
+    # the effect type while keeping the FFmpeg expression short and parseable.
+    events = (
+        (2.0, 0, 0.80, "0.10*sin(2*PI*(110+650*x)*x)*pow(max(0,sin(PI*x/0.80)),2)"),
+        (4.0, 1, 0.60, "0.15*sin(2*PI*48*x)*exp(-8*x)"),
+        (6.0, 2, 0.40, "0.075*sin(2*PI*(650+900*x)*x)*exp(-10*x)"),
+        (8.0, 3, 0.20, "0.085*sin(2*PI*1450*x)*exp(-24*x)"),
+        (10.0, 4, 0.70, "0.095*sin(2*PI*(1050-720*x)*x)*pow(max(0,sin(PI*x/0.70)),2)"),
+        (12.0, 5, 0.48, "0.075*sin(2*PI*(95+332.5*(1+sin(2*PI*6*x)))*x)*exp(-5*x)"),
+    )
+    terms = []
+    for start, _kind, length, sound in events:
+        x = "mod(t-{:.3f},12)".format(start)
+        waveform = sound.replace("x", "({})".format(x))
+        terms.append("(between({},0,{:.3f})*{})".format(x, length, waveform))
+    return "+".join(terms)
 
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
