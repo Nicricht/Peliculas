@@ -171,6 +171,13 @@ identificadas. La rampa de vídeo se ancla en el inicio y fin de cada pausa, de
 modo que no desplaza las intervenciones siguientes. El SRT, cuando existe, se
 retima y sus intervalos se protegen además contra los efectos fuertes.
 
+En el modo Híbrido, además, el audio original de los personajes recibe
+acentos breves de tono: tres eventos cada diez segundos, separados por unos
+3,33 s, alternando grave y agudo (±3 semitonos). Se procesan fragmentos de
+0,82 s con FFmpeg y se recompone la pista para conservar la duración y la
+sincronización; la música y los efectos sonoros no reciben estos cambios.
+Los tiempos y direcciones quedan registrados en `.edit.json`.
+
 El filtro de pausas es acústico, no un detector de voz semántico: música o ruido
 en la pista original pueden impedir detectar pausas. En audio continuo se
 mantienen los zooms y la música de fondo, sin saltos ni rampas agresivas que
