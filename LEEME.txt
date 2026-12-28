@@ -278,3 +278,10 @@ La detección se ejecuta localmente y no requiere GPU, modelos de IA, APIs ni se
 - **WebRTC VAD / py-webrtcvad (posible siguiente etapa):** clasifica ventanas de audio como voz/no voz y puede detectar pausas de diálogo aunque exista música de fondo. Requiere convertir audio a PCM mono de 16 bits y procesar frames de 10, 20 o 30 ms; es CPU y no requiere GPU. La música y ciertos ruidos pueden provocar falsos positivos, por lo que debería ser un detector opcional con revisión, no un reemplazo ciego.
 
 Decisión: mantener FFmpeg como ruta predeterminada y ligera. No declarar que se detecta ausencia de diálogo cuando hay música de fondo; para eso se requiere VAD y pruebas con material real.
+
+
+### Reanudar una exportación
+
+La ventana principal incluye **REANUDAR EXPORTACIÓN**. Selecciona el mismo vídeo y la misma carpeta de destino y pulsa ese botón. AutoShort reconstruye el plan y compara el manifiesto de sesión con el vídeo original (ruta, tamaño y fecha de modificación), el plan de cortes y toda la configuración. Si coincide, inicia la exportación y verifica cada MP4 existente antes de omitirlo; continúa con el primer Short pendiente. Si un archivo está incompleto o no supera la verificación, se vuelve a generar. Si no existe una sesión compatible, se informa al usuario y no se sobrescriben los archivos. El botón también funciona después de cerrar y volver a abrir la aplicación, siempre que se conserve la carpeta de salida y el manifiesto oculto de sesión.
+
+**Importante:** usa la misma carpeta de salida y no cambies duración, modo de corte, efectos, resolución ni otros ajustes entre cancelar y reanudar. Los Shorts anteriores se conservan cuando el archivo está completo y validado.
