@@ -599,7 +599,7 @@ def build_sound_effect_expression(duration):
             length=0.48
         expression="if(between(t,{:.3f},{:.3f}),{}, {})".format(
             event_start,event_start+length,sound,expression)
-    return expression.replace(",", r"\\,")
+    return expression.replace(",", r"\,")
 
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
