@@ -13,8 +13,8 @@ import main as core
 
 PROFILES = {
     "Suave": (1.7, 0.07, 0.14),
-    "Equilibrada": (1.0, 0.12, 0.25),
-    "Intensa": (0.55, 0.19, 0.36),
+    "Equilibrada": (0.72, 0.20, 0.42),
+    "Intensa": (0.38, 0.30, 0.62),
 }
 SR, HOP, WINDOW = 22050, 220, 1024
 MAX_DURATION = 60
@@ -55,7 +55,7 @@ class Options:
     duration: float = 15
     fps: int = 30
     resolution: str = "1080"
-    intensity: str = "Equilibrada"
+    intensity: str = "Intensa"
     video_start: float = 0
     music_start: float = 0
     license_note: str = ""
@@ -333,17 +333,17 @@ def shot_command(ffmpeg, video, info, shot, opt, dest, title=False):
                                       hdr=info.get("color_transfer") in ("smpte2084","arib-std-b67"))
     filters.extend(finishing)
     if shot.effect in ("drop","zoom","glitch"):
-        amount=zoom*(1.35 if shot.effect=="drop" else .7)
+        amount=zoom*(2.0 if shot.effect=="drop" else 1.15)
         shake=shot.effect=="drop" and opt.intensity!="Suave"
         z=f"1+{amount:.3f}*exp(-on/{fps*.16:.3f})"
-        sx=f"+min(iw*0.012,iw/2-iw/zoom/2)*sin(on*2.2)*exp(-on/{fps*.12:.3f})" if shake else ""
-        sy=f"+min(ih*0.006,ih/2-ih/zoom/2)*cos(on*2.7)*exp(-on/{fps*.12:.3f})" if shake else ""
+        sx=f"+min(iw*0.028,iw/2-iw/zoom/2)*sin(on*2.2)*exp(-on/{fps*.12:.3f})" if shake else ""
+        sy=f"+min(ih*0.018,ih/2-ih/zoom/2)*cos(on*2.7)*exp(-on/{fps*.12:.3f})" if shake else ""
         filters.append(f"zoompan=z='{z}':x='iw/2-iw/zoom/2{sx}':y='ih/2-ih/zoom/2{sy}':d=1:s={w}x{h}:fps={fps}")
     if shot.effect=="drop":
-        filters += ["eq=brightness=0.12:contrast=1.06:enable='lt(t,0.075)'",
-                    "tmix=frames=3:weights='1 2 3':enable='lt(t,0.15)'"]
+        filters += ["eq=brightness=0.22:contrast=1.18:enable='lt(t,0.075)'",
+                    "tmix=frames=5:weights='1 2 3 2 1':enable='lt(t,0.15)'"]
     elif shot.effect=="glitch":
-        filters.append("rgbashift=rh=4:bh=-4:enable='lt(t,0.12)'")
+        filters.append("rgbashift=rh=9:bh=-9:enable='lt(t,0.12)'")
     elif shot.effect=="soft":
         filters.append("eq=contrast=1.025:saturation=1.035")
     if title:
@@ -455,12 +455,12 @@ def plan_hybrid(rhythm,duration,fps,quiet,intensity):
             if len(plan)>1 and (frame-plan[-2]["frame"])/fps<spacing*.7:
                 continue
             plan.pop()
-        amount=zoom*(1.25 if impact else .70) if gap else zoom*(.66 if impact else .36)
+        amount=zoom*(1.9 if impact else 1.15) if gap else zoom*(1.05 if impact else .72)
         plan.append({"frame":frame,"time":round(t,6),"event_time":e.time,
                      "kind":e.kind,"effect":"impact" if impact and gap else "zoom",
                      "quiet":bool(gap),"zoom":round(amount,4),
                      "glitch":bool(gap and intensity!="Suave" and (impact or e.kind=="snare"))})
-    ramps=[(a,b,ramp*.65) for a,b in quiet if b-a>=.38 and
+    ramps=[(a,b,ramp*1.25) for a,b in quiet if b-a>=.38 and
            any(a<=p["time"]<=b for p in plan)]
     return plan,ramps
 
@@ -486,16 +486,16 @@ def hybrid_video_filter(opt,info,plan,ramps,title=False):
                 return ""
             terms=[f"if(between(on,{p['frame']},{p['frame']+round(.13*fps)}),sin((on-{p['frame']})*2.4)*exp(-(on-{p['frame']})/{fps*.05:.4f}),0)" for p in impacts]
             edge="iw" if axis=="x" else "ih"
-            return f"+min({edge}/2-{edge}/zoom/2,{edge}*.008)*("+"+".join(terms)+")"
+            return f"+min({edge}/2-{edge}/zoom/2,{edge}*.025)*("+"+".join(terms)+")"
         vf.append(f"zoompan=z='{z}':x='iw/2-iw/zoom/2{shake('x')}':y='ih/2-ih/zoom/2{shake('y')}':d=1:s={w}x{h}:fps={fps}")
         glitches=[p for p in plan if p["glitch"]]
         def windows(items,length):
             return "+".join(f"between(t,{p['time']:.6f},{p['time']+length:.6f})" for p in items)
         if impacts:
-            vf.append(f"eq=brightness=.07:contrast=1.05:enable='{windows(impacts,.065)}'")
-            vf.append(f"tmix=frames=3:weights='1 2 3':enable='{windows(impacts,.12)}'")
+            vf.append(f"eq=brightness=.16:contrast=1.16:enable='{windows(impacts,.065)}'")
+            vf.append(f"tmix=frames=5:weights='1 2 3 2 1':enable='{windows(impacts,.12)}'")
         if glitches:
-            vf.append(f"rgbashift=rh=3:bh=-3:enable='{windows(glitches,.10)}'")
+            vf.append(f"rgbashift=rh=8:bh=-8:enable='{windows(glitches,.10)}'")
     if title and plan:
         first=next((p for p in plan if p["kind"]=="drop"),plan[0])
         t=first["time"]
@@ -505,7 +505,7 @@ def hybrid_video_filter(opt,info,plan,ramps,title=False):
     return ",".join(vf)
 
 
-def voice_pitch_filter(duration, interval=10.0, count=3, effect_length=.82, semitones=3.0):
+def voice_pitch_filter(duration, interval=10.0, count=3, effect_length=1.0, semitones=5.5):
     """Brief pitch shifts on the ORIGINAL dialogue: 3 events per 10 s, alternating low/high."""
     if not math.isfinite(duration) or duration <= 0 or interval <= 0 or count <= 0:
         raise ValueError("Duración y frecuencia de cambios de voz no válidas.")
@@ -546,7 +546,7 @@ def voice_pitch_filter(duration, interval=10.0, count=3, effect_length=.82, semi
 
 def hybrid_music_volume(base,quiet):
     """Smooth music lift in quiet passages; never mute/change the programme."""
-    target=min(.75,max(base,base*2.8))
+    target=min(.90,max(base,base*3.8))
     if not quiet or target<=base:
         return f"{base:.6f}"
     pulses=[]
@@ -652,7 +652,7 @@ def export_edit(ffmpeg, ffprobe, video, music, dest, opt, run=None, progress=lam
                 quiet=hybrid_quiet_ranges(intervals,pauses,captions)
                 rhythm=analyze_music(ffmpeg,music,opt.music_start,min(duration,available),run)
                 accents,ramps=plan_hybrid(rhythm,duration,opt.fps,quiet,opt.intensity)
-                pitch_graph,pitch_events=voice_pitch_filter(duration)
+                pitch_graph,pitch_events=voice_pitch_filter(duration,effect_length=1.0,semitones=5.5)
                 if opt.title: (tmp/"title.txt").write_text(opt.title[:100],encoding="utf-8")
                 vf=hybrid_video_filter(opt,info,accents,ramps,bool(opt.title))
                 bed_filter=("loudnorm=I=-15:TP=-2:LRA=11,aresample=48000,"
