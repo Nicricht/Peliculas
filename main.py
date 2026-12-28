@@ -546,7 +546,7 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         symbol_font = next((p for p in symbol_fonts if p.is_file()), None)
         if symbol_font is None:
             raise RuntimeError("No se encontró una fuente compatible para el corazón.")
-        symbol_file = str(symbol_font).replace("\\\\", "/").replace(":", r"\\:")
+        symbol_file = str(symbol_font).replace("\\", "/").replace(":", r"\:")
         filters.append("drawbox=x=iw*0.855:y=ih*0.405:w=iw*0.105:h=ih*0.075:color=black@0.32:t=fill")
         filters.append("drawtext=fontfile='{}':text='♥':fontsize={}:fontcolor=0xFF315B:borderw=2:bordercolor=black@0.75:shadowcolor=black@0.7:shadowx=2:shadowy=2:x='iw*0.878':y='ih*0.407'".format(symbol_file, max(30, round(h*0.075))))
     if dvd_bounce:
