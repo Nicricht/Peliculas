@@ -642,7 +642,7 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
         else:
             parts.append("[vcat]{}[out]".format(vf))
         if use_sfx:
-            parts.append("[acat][1:a:0]amix=inputs=2:duration=first:weights='1 0.85':normalize=0,alimiter=limit=0.98:level=0[aout]")
+            parts.append("[1:a:0]volume=1.8[effects];[acat][effects]amix=inputs=2:duration=first:weights='1 0.85':normalize=0,alimiter=limit=0.98:level=0[aout]")
         command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[aout]" if use_sfx else "[acat]"]
     elif compare:
         before = make_video_filter(info, settings.output_format, settings.resolution,
