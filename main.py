@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 10
+RENDER_VERSION = 11
 
 
 def find_executable(name):
@@ -521,10 +521,12 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
     filters.extend(finish)
     # Extra cinematic overlays on staggered intervals, distinct from zoom/glitch.
     if output_format == "vertical":
-        # Alternate additional overlays on even seconds: moving streak at 2,6,10...
-        filters.append("drawbox=x=0:y='mod(t*ih/0.75,ih)':w=iw:h='max(3,ih*0.035)':color=white@0.20:t=fill:enable='lt(mod(t-2,4),0.75)'")
-        # Edge pulse at 4,8,12... so the two accents do not collide.
-        filters.append("drawbox=x=iw*0.012:y=ih*0.012:w=iw*0.976:h=ih*0.976:color=white@0.42:t=5:enable='lt(mod(t-4,4),0.22)'")
+        # Strong, visible cyan light bar sweeps left-to-right at 2,6,10,14...
+        filters.append("drawbox=x='mod((t-2)*iw/0.65,iw)':y=0:w='max(12,iw*0.045)':h=ih:color=0x00D9FF@0.88:t=fill:enable='gte(t,2)*lt(mod(t-2,4),0.65)'")
+        # Bright frame pulse at 4,8,12,16... with enough thickness/contrast to be seen.
+        filters.append("drawbox=x=iw*0.018:y=ih*0.012:w=iw*0.964:h=ih*0.976:color=0xFFFFFF@0.95:t=14:enable='gte(t,4)*lt(mod(t-4,4),0.32)'")
+        # Short warm flash at 6,12,18... to create a third distinct visual beat.
+        filters.append("drawbox=x=0:y=0:w=iw:h=ih:color=0xFFB000@0.28:t=fill:enable='gte(t,6)*lt(mod(t-6,6),0.12)'")
     if like_heart and output_format == "vertical":
         # Heart sits in the right-side interaction rail used by vertical Shorts.
         symbol_fonts = [
@@ -537,8 +539,10 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         if symbol_font is None:
             raise RuntimeError("No se encontró una fuente compatible para el corazón.")
         symbol_file = str(symbol_font).replace("\\", "/").replace(":", r"\:")
-        filters.append("drawbox=x=iw*0.855:y=ih*0.405:w=iw*0.105:h=ih*0.075:color=black@0.32:t=fill")
-        filters.append("drawtext=fontfile='{}':text='♥':fontsize={}:fontcolor=0xFF315B:borderw=2:bordercolor=black@0.75:shadowcolor=black@0.7:shadowx=2:shadowy=2:x='w*0.878':y='h*0.407'".format(symbol_file, max(30, round(h*0.075))))
+        # Solid dark badge and frame-relative drawtext coordinates (main_w/main_h).
+        filters.append("drawbox=x=iw*0.835:y=ih*0.385:w=iw*0.145:h=ih*0.125:color=black@0.78:t=fill")
+        filters.append("drawtext=fontfile='{}':text='♥':fontsize={}:fontcolor=0xFF315B:borderw=3:bordercolor=white@0.95:shadowcolor=black@0.9:shadowx=3:shadowy=3:x='main_w*0.875':y='main_h*0.395'".format(symbol_file, max(42, round(h*0.078))))
+        filters.append("drawtext=fontfile='{}':text='ME GUSTA':fontsize={}:fontcolor=white:borderw=2:bordercolor=black:x='main_w*0.842':y='main_h*0.485'".format(symbol_file, max(14, round(h*0.018))))
     if dvd_bounce:
         # Original AUTO wordmark, not the copyrighted DVD screensaver logo.
         speed = 210.0
