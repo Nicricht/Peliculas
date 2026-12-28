@@ -553,6 +553,7 @@ class Settings:
     silence_noise_db: float = -32.0
     silence_margin: float = 0.08
     silence_review: bool = False
+    sound_effects: bool = True
 
 
 QUALITY_PROFILES = {
@@ -564,6 +565,31 @@ QUALITY_PROFILES = {
 }
 
 
+
+def build_sound_effect_expression(duration):
+    """Create original procedural sound effects at varied intervals."""
+    events=[]
+    t=8.0
+    gaps=(9,11,8,12,10,9,13)
+    index=0
+    while t < duration-2:
+        events.append((t,index%4))
+        t += gaps[index%len(gaps)]
+        index += 1
+    expression="0"
+    for start,kind in reversed(events):
+        local="(t-{:.3f})".format(start)
+        if kind==0:
+            sound="0.11*sin(2*PI*(150+420*{x})*{x})*pow(max(0,sin(PI*{x}/0.75)),2)".format(x=local); length=0.75
+        elif kind==1:
+            sound="0.16*sin(2*PI*58*{x})*exp(-9*{x})".format(x=local); length=0.55
+        elif kind==2:
+            sound="0.075*sin(2*PI*(720+180*{x})*{x})*exp(-12*{x})".format(x=local); length=0.35
+        else:
+            sound="0.10*sin(2*PI*1050*{x})*exp(-22*{x})".format(x=local); length=0.18
+        expression="if(between(t,{:.3f},{:.3f}),{}, {})".format(start,start+length,sound,expression)
+    return expression
+
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
                    anchors=None, metrics=None, compare=False, audio_pauses=None):
     vf = make_video_filter(info, settings.output_format, settings.resolution, settings.mirror,
@@ -573,6 +599,10 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                            settings.effect_flash, settings.effect_hue, settings.effect_vignette, settings.effect_sharpen)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-i",str(video)]
     command += ["-t",f"{end-start:.6f}"]
+    use_sfx=bool(settings.sound_effects and info["audio"] and not compare)
+    if use_sfx:
+        expression=build_sound_effect_expression(end-start)
+        command += ["-f","lavfi","-t",f"{end-start:.6f}","-i","aevalsrc=exprs="+expression+":s=48000"]
     layered = settings.visual == "Profesional"
     trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
     if trim_silence:
@@ -595,7 +625,9 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                       "[layered]{}[out]".format(vf)]
         else:
             parts.append("[vcat]{}[out]".format(vf))
-        command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[acat]"]
+        if use_sfx:
+            parts.append("[acat][1:a:0]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]")
+        command += ["-filter_complex_threads","2","-filter_complex",";".join(parts),"-map","[out]","-map","[aout]" if use_sfx else "[acat]"]
     elif compare:
         before = make_video_filter(info, settings.output_format, settings.resolution,
                                    settings.mirror, settings.zoom, settings.glitch,
@@ -617,12 +649,17 @@ def render_command(ffmpeg, video, info, start, end, settings, scenes, destinatio
                "[detail]gblur=sigma=1.15:steps=2[soft];" +
                "[base][soft]blend=all_expr='clip(A+0.22*(A-B),0,255)'[layered];" +
                "[layered]{}[out]".format(vf))
+        if use_sfx:
+            graph += ";[0:a:0][1:a:0]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]"
         command += ["-filter_complex_threads","2","-filter_complex",graph,
                     "-map","[out]"]
     else:
         command += ["-map","0:{}".format(info.get("video_index")),"-filter_threads","2","-vf",vf]
     if not trim_silence:
-        command += ["-map","0:a:0?"]
+        if use_sfx:
+            command += ["-filter_complex","[0:a:0][1:a:0]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]","-map","[aout]"]
+        else:
+            command += ["-map","0:a:0?"]
     command += ["-sn","-dn","-c:v","libx264","-preset",QUALITY_PROFILES[settings.quality][0],
                 "-crf",str(QUALITY_PROFILES[settings.quality][1]),"-pix_fmt","yuv420p","-c:a","aac","-b:a","192k"]
     if info["audio"] and settings.normalize_audio:
@@ -701,6 +738,7 @@ class AutoShortApp:
         self.silence_noise_db = tk.StringVar(value="-32")
         self.silence_margin = tk.StringVar(value="0.08")
         self.silence_review = tk.BooleanVar(value=False)
+        self.sound_effects = tk.BooleanVar(value=True)
         self.ffmpeg = find_executable("ffmpeg")
         self.ffprobe = find_executable("ffprobe")
         self.cut_plan = []
@@ -775,6 +813,7 @@ class AutoShortApp:
         combo(controls,12,"Umbral acústico (dB)",self.silence_noise_db,("-40","-36","-32","-28","-24"))
         combo(controls,13,"Margen de seguridad (s)",self.silence_margin,("0.00","0.05","0.08","0.12","0.20"))
         ttk.Checkbutton(controls,text="Pedir revisión de cortes detectados antes de exportar",variable=self.silence_review).grid(row=14,column=0,columnspan=3,sticky="w")
+        ttk.Checkbutton(controls,text="Efectos de sonido automáticos variados (cada 8–13 s)",variable=self.sound_effects).grid(row=15,column=0,columnspan=3,sticky="w",pady=(4,2))
         ttk.Label(controls,text="Detecta silencio acústico, no voz: música o ruido continuo pueden ocultar pausas.").grid(row=15,column=0,columnspan=3,sticky="w",pady=(2,0))
         review=ttk.LabelFrame(self.advanced_frame,text="Plan y revisión de Shorts",padding=6); review.pack(fill="both",expand=True,pady=(8,0))
         table_frame=ttk.Frame(review); table_frame.pack(fill="both",expand=True)
@@ -854,7 +893,8 @@ class AutoShortApp:
                         silence_keep=float(self.silence_keep.get()),
                         silence_noise_db=float(self.silence_noise_db.get()),
                         silence_margin=float(self.silence_margin.get()),
-                        silence_review=self.silence_review.get())
+                        silence_review=self.silence_review.get(),
+                        sound_effects=self.sound_effects.get())
 
     def update_controls(self,busy,exporting=False):
         self.busy = busy
