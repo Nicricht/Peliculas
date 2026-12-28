@@ -40,11 +40,37 @@ class PlanningTests(unittest.TestCase):
 class SoundEffectTests(unittest.TestCase):
     def test_effect_mix_does_not_delay_attenuate_or_limit_effect_track(self):
         graph = main.mixed_audio_graph("[0:a:0]", False)
-        self.assertIn("[0:a:0][1:a:0]amix=", graph)
-        self.assertIn("normalize=0", graph)
+        programme, mix = graph.split(";")
+        self.assertIn("alimiter=limit=0.30:level=0:latency=1[original]", programme)
+        self.assertEqual(mix, "[original][1:a:0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]")
         self.assertNotIn("adelay", graph)
         self.assertNotIn("volume=", graph)
-        self.assertNotIn("alimiter", graph)
+        self.assertNotIn("loudnorm", graph)
+        normalized = main.mixed_audio_graph("[0:a:0]", True)
+        self.assertIn("loudnorm=", normalized.split(";")[0])
+        self.assertEqual(normalized.split(";")[1], mix)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg requerido")
+    def test_pcm_mix_preserves_samples_and_headroom(self):
+        def pcm(args, graph):
+            raw=subprocess.check_output(["ffmpeg","-v","error",*args,
+                "-filter_complex",graph,"-map","[aout]","-t","12",
+                "-f","f32le","-"])
+            return array.array("f",raw)
+        for normalize in (False, True):
+            for expression in ("anullsrc=r=48000:cl=mono",
+                               "aevalsrc=0.98*sin(2*PI*440*t):s=48000"):
+                inputs=["-f","lavfi","-t","12","-i",expression,
+                        "-stream_loop","-1","-i",str(main.SFX_ASSET)]
+                graph=main.mixed_audio_graph("[0:a:0]",normalize)
+                mixed=pcm(inputs,graph)
+                clean=pcm(inputs,graph.split(";")[0].replace("[original]","[aout]"))
+                expected=pcm(inputs,"[1:a:0]anull[aout]")
+                self.assertEqual(len(mixed),len(expected))
+                self.assertEqual(len(clean),len(expected))
+                error=max(abs(m-c-e) for m,c,e in zip(mixed,clean,expected))
+                self.assertLess(error,1e-6,(normalize,expression,error))
+                self.assertLess(max(map(abs,mixed)),.95)
 
     def test_selected_asset_is_present_and_unchanged(self):
         self.assertTrue(main.SFX_ASSET.is_file())
@@ -214,7 +240,8 @@ class SilenceRemovalTests(unittest.TestCase):
         self.assertIn("trim=start=0.000000:end=2.250000",graph)
         self.assertIn("atrim=start=0.000000:end=2.250000",graph)
         self.assertIn("concat=n=2:v=1:a=1",graph)
-        self.assertIn("[acat][effects]amix",graph)
+        self.assertIn("[acat]aformat=",graph)
+        self.assertIn("[original][1:a:0]amix",graph)
         self.assertIn("[aout]",command)
 
 class VisualTests(unittest.TestCase):
@@ -355,19 +382,19 @@ class IntegrationTests(unittest.TestCase):
             def difference(a,b):
                 delta=[x-y for x,y in zip(on[int(a*44100):int(b*44100)],off[int(a*44100):int(b*44100)])]
                 return math.sqrt(sum(v*v for v in delta)/len(delta))
-            self.assertLess(difference(.3,1.5),150)
-            self.assertLess(difference(3.2,3.8),150)
-            for t in range(2,25,2):
-                self.assertGreater(difference(t+.08,t+.8),750, t)
-            # The same five effects must recur in the same order every ten seconds.
-            def effect_at(t):
-                a,b=int((t+.08)*44100),int((t+.8)*44100)
-                return [x-y for x,y in zip(on[a:b],off[a:b])]
-            for t in range(2,11,2):
-                first,second=effect_at(t),effect_at(t+10)
-                correlation=sum(x*y for x,y in zip(first,second))/math.sqrt(
-                    sum(x*x for x in first)*sum(y*y for y in second))
-                self.assertGreater(correlation,.90, (t,correlation))
+            # Compare each exported sound to the actual lossless source, not
+            # merely to another output (which could repeat the wrong sound).
+            reference=samples(main.SFX_ASSET)
+            for t in range(0,24,2):
+                a,b=int(t*44100),int((t+.95)*44100)
+                expected=reference[a%len(reference):a%len(reference)+b-a]
+                actual=[x-y for x,y in zip(on[a:b],off[a:b])]
+                power=sum(x*x for x in expected)
+                gain=sum(x*y for x,y in zip(expected,actual))/power
+                correlation=sum(x*y for x,y in zip(expected,actual))/math.sqrt(
+                    power*sum(y*y for y in actual))
+                self.assertGreater(correlation,.97,(t,correlation))
+                self.assertAlmostEqual(gain,1.0,delta=.03,msg=str(t))
             self.assertGreater(max(abs(v) for v in on),max(abs(v) for v in off)*1.5)
             self.assertLess(max(abs(v) for v in on),32767)
             export("layered-normalized.mp4",replace(settings,visual="Profesional",normalize_audio=True))
@@ -390,3 +417,4 @@ class IntegrationTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
