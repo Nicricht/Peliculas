@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 8
+RENDER_VERSION = 9
 
 
 def find_executable(name):
@@ -365,20 +365,10 @@ def dimensions(info, output_format, resolution):
 
 
 def effect_times(start, end, interval, scenes):
-    """Aim at scene boundaries near a cadence; keep space between effects."""
-    local = sorted(t-start for t in scenes if start+0.5 < t < end-0.5)
-    times = []
-    # Prefer real scene changes; they are better visual moments than arbitrary timestamps.
-    for candidate in local:
-        if not times or candidate-times[-1] >= interval*0.65:
-            times.append(candidate)
-    if times:
-        return times
-    target = float(interval)
-    while target < end-start-0.5:
-        times.append(target)
-        target += interval
-    return times
+    """Schedule visual effects on an exact cadence; default cadence is every 2 seconds."""
+    step = max(1, int(interval))
+    # Deliberately use even-numbered timestamps from the beginning of each Short.
+    return [float(t) for t in range(step, int(end-start-0.5)+1, step)]
 
 
 VISUAL_PROFILES = ("Adaptativo", "Natural", "Profesional", "Cinematográfico", "Dinámico",
@@ -531,10 +521,10 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
     filters.extend(finish)
     # Extra cinematic overlays on staggered intervals, distinct from zoom/glitch.
     if output_format == "vertical":
-        # A moving light streak sweeps across the frame every 9 seconds.
-        filters.append("drawbox=x=0:y='mod(t*ih/1.15,ih)':w=iw:h='max(3,ih*0.035)':color=white@0.20:t=fill:enable='lt(mod(t,9),1.15)'")
-        # A brief edge frame pulse adds a second, different visual accent.
-        filters.append("drawbox=x=iw*0.012:y=ih*0.012:w=iw*0.976:h=ih*0.976:color=white@0.42:t=5:enable='lt(mod(t+4.5,13),0.22)'")
+        # Alternate additional overlays on even seconds: moving streak at 2,6,10...
+        filters.append("drawbox=x=0:y='mod(t*ih/0.75,ih)':w=iw:h='max(3,ih*0.035)':color=white@0.20:t=fill:enable='lt(mod(t-2,4),0.75)'")
+        # Edge pulse at 4,8,12... so the two accents do not collide.
+        filters.append("drawbox=x=iw*0.012:y=ih*0.012:w=iw*0.976:h=ih*0.976:color=white@0.42:t=5:enable='lt(mod(t-4,4),0.22)'")
     if like_heart and output_format == "vertical":
         # Heart sits in the right-side interaction rail used by vertical Shorts.
         symbol_fonts = [
@@ -771,7 +761,7 @@ class AutoShortApp:
         self.effect_vignette = tk.BooleanVar(value=True)
         self.effect_sharpen = tk.BooleanVar(value=True)
         self.effect_dvd_bounce = tk.BooleanVar(value=True)
-        self.interval = tk.StringVar(value="3")
+        self.interval = tk.StringVar(value="2")
         self.quality = tk.StringVar(value="Muy rápido")
         self.denoise = tk.BooleanVar(value=False)
         self.deband = tk.BooleanVar(value=False)
@@ -854,7 +844,7 @@ class AutoShortApp:
         combo(controls,1,"Tolerancia (s)",self.tolerance,("3","5","8","12","15"))
         combo(controls,2,"Máx. destacados",self.highlights,("3","5","10","20","30"))
         combo(controls,3,"Encuadre",self.fill_mode,("crop","fit","smart"))
-        combo(controls,4,"Efecto cada (s)",self.interval,("3","5","10","15","20","30"))
+        combo(controls,4,"Efecto cada (s)",self.interval,("2","3","4","5","10","15","20","30"))
         combo(controls,5,"Calidad",self.quality,tuple(QUALITY_PROFILES))
         for row,label,var in ((0,"Zoom suave",self.zoom),(1,"Glitch cromático",self.glitch),(2,"Flash de luz",self.effect_flash),(3,"Cambio de tono",self.effect_hue),(4,"Viñeta dinámica",self.effect_vignette),(5,"Enfoque pulsado",self.effect_sharpen),(6,"Espejo horizontal",self.mirror),(7,"Reducir ruido",self.denoise),(8,"Eliminar bandas",self.deband),(9,"Normalizar audio",self.normalize_audio)):
             ttk.Checkbutton(controls,text=label,variable=var).grid(row=row,column=2,sticky="w",padx=12)
