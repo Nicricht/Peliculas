@@ -43,8 +43,8 @@ class SoundEffectTests(unittest.TestCase):
         self.assertNotIn("mod(t-14.000,24)", expression)
         self.assertNotIn("mod(t-18.000,24)", expression)
         self.assertLess(len(expression), 6000)
-        import re
-        self.assertIsNone(re.search(r"\\bx\\b", expression))
+        self.assertNotIn("PI*46*x", expression)
+        self.assertNotIn("PI*110*x", expression)
         self.assertIn("mod(t-2.000,20)", expression)
 
 class ResumeSessionTests(unittest.TestCase):
