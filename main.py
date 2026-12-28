@@ -110,15 +110,16 @@ def analyze_signals(ffmpeg, video, info, audio=False, threshold=0.30):
 
 
 
-def detect_audio_pauses(ffmpeg, video, duration, noise_db=-32, min_silence=0.55):
+def detect_audio_pauses(ffmpeg, video, duration, noise_db=-32, min_silence=0.55, start_at=None):
     """Detect low-energy intervals with FFmpeg silencedetect.
     This detects acoustic silence, not speech: background music can hide pauses.
     """
     if duration <= 0 or min_silence <= 0:
         raise ValueError("Duración o pausa mínima inválida.")
     command = [
-        ffmpeg, "-hide_banner", "-nostats", "-i", str(video),
-        "-vn", "-sn", "-dn", "-af",
+        ffmpeg, "-hide_banner", "-nostats",
+        *(["-ss", str(start_at)] if start_at is not None else []), "-i", str(video),
+        *(["-t", str(duration)] if start_at is not None else []), "-vn", "-sn", "-dn", "-af",
         f"silencedetect=noise={noise_db}dB:d={min_silence}",
         "-f", "null", "-"
     ]
@@ -472,7 +473,7 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
                       denoise=False, deband=False, color=True, visual="Adaptativo",
                       intensity="Moderada", metrics=None, settings_flash=False,
                       settings_hue=False, settings_vignette=False, settings_sharpen=False,
-                      dvd_bounce=False, like_heart=True, kinetic_lines=False):
+                      dvd_bounce=False, like_heart=True, kinetic_lines=False, legacy_accents=True):
     w,h = dimensions(info, output_format, resolution)
     restore, finish = visual_filters(visual if color else "Sin mejora", intensity,
                                      metrics, denoise, deband,
@@ -519,7 +520,7 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         filters.append(f"unsharp=5:5:0.65:5:5:0.0:enable='{periodic(1.1)}'")
     filters.extend(finish)
     # One clearly visible, alternating cinematic accent on every whole second.
-    if output_format == "vertical":
+    if output_format == "vertical" and legacy_accents:
         # Even seconds: cyan light streak sweeps across the frame.
         filters.append("drawbox=x='mod(t*iw/0.42,iw)':y=0:w='max(12,iw*0.04)':h=ih:color=0x00D9FF@0.82:t=fill:enable='gte(t,1)*lt(mod(t,2),0.42)'")
         # Odd seconds: brief warm cinematic impact flash, alternating with the streak.
@@ -678,13 +679,13 @@ def mixed_audio_graph(source, normalize, duration, pitch=False):
 
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
-                   anchors=None, metrics=None, compare=False, audio_pauses=None):
+                   anchors=None, metrics=None, compare=False, audio_pauses=None, legacy_accents=True):
     vf = make_video_filter(info, settings.output_format, settings.resolution, settings.mirror,
                            settings.zoom, settings.glitch, settings.interval, settings.fill_mode,
                            start, end, scenes, anchors,
                            settings.denoise, settings.deband, True, settings.visual, settings.intensity, metrics,
                            settings.effect_flash, settings.effect_hue, settings.effect_vignette, settings.effect_sharpen,
-                           settings.effect_dvd_bounce, True, settings.kinetic_lines)
+                           settings.effect_dvd_bounce, legacy_accents, settings.kinetic_lines, legacy_accents)
     command = [ffmpeg,"-hide_banner","-nostats","-loglevel","error","-y","-ss",f"{start:.6f}","-t",f"{end-start:.6f}","-i",str(video)]
     layered = settings.visual == "Profesional"
     trim_silence = bool(info["audio"] and settings.remove_silence and audio_pauses is not None and not compare)
@@ -889,6 +890,7 @@ class AutoShortApp:
         self.pause_button=ttk.Button(row,text="Pausar",command=self.pause,state="disabled"); self.pause_button.pack(side="left",padx=6)
         self.cancel_button=ttk.Button(row,text="Cancelar",command=self.cancel,state="disabled"); self.cancel_button.pack(side="left")
         ttk.Button(row,text="Abrir salida",command=self.open_output).pack(side="right")
+        ttk.Button(outer,text="Edición musical: Cool Edit / Conversacional",command=self.open_music_editor).pack(anchor="w",pady=(0,4))
         ttk.Label(outer,textvariable=self.count,style="Count.TLabel").pack(anchor="w",pady=(4,0))
         ttk.Progressbar(outer,variable=self.progress,maximum=100).pack(fill="x",pady=5)
         ttk.Label(outer,textvariable=self.status,wraplength=900).pack(anchor="w")
@@ -932,6 +934,12 @@ class AutoShortApp:
         review_row=ttk.Frame(review); review_row.pack(fill="x",pady=(5,0)); self.review_buttons=[]
         for label,fn in (("Vista previa",self.preview),("Final −1 s",lambda:self.adjust(-1)),("Final +1 s",lambda:self.adjust(1))):
             b=ttk.Button(review_row,text=label,command=fn,state="disabled"); b.pack(side="left",padx=(0,5)); self.review_buttons.append(b)
+
+    def open_music_editor(self):
+        if self.busy:
+            return
+        from cool_edit_ui import open_editor
+        open_editor(self)
 
     def toggle_advanced(self):
         if self.advanced_visible:
