@@ -32,6 +32,13 @@ class PlanningTests(unittest.TestCase):
         self.assertTrue(all(b-a>=11 for a,b in zip(times,times[1:])))
 
 
+class SoundEffectTests(unittest.TestCase):
+    def test_sound_effect_expression_contains_varied_events(self):
+        expression=main.build_sound_effect_expression(45)
+        self.assertIn("between(t,8.000,8.750)",expression)
+        self.assertIn("between(t,17.000,17.550)",expression)
+        self.assertIn("between(t,28.000,28.350)",expression)
+
 class ResumeSessionTests(unittest.TestCase):
     def test_matching_manifest_allows_resume(self):
         with tempfile.TemporaryDirectory() as folder:
