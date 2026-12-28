@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 6
+RENDER_VERSION = 7
 
 
 def find_executable(name):
@@ -541,7 +541,18 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         collisions = f"mod(floor(t*{speed:.1f}/{span_x})+floor(t*{speed*.73:.1f}/{span_y}),6)"
         palette = ("if(eq({n},0),16737792,if(eq({n},1),16763904,if(eq({n},2),65535,if(eq({n},3),65280,if(eq({n},4),16711935,16777215)))))").format(n=collisions)
         color_expr = f"%{{eif\\:{palette}\\:x\\:6}}"
-        filters.append("drawtext=font='Arial':text='AUTO':fontsize={}:fontcolor_expr='{}':borderw=3:bordercolor=black@0.75:shadowcolor=black@0.65:shadowx=3:shadowy=3:x='{}':y='{}':box=1:boxcolor=black@0.18:boxborderw=9".format(max(24, round(w * 0.055)), color_expr, x_expr, y_expr))
+        # Use an explicit font file: font='Arial' invokes Fontconfig and fails
+        # on Windows installations where its default config is unavailable.
+        font_candidates = [
+            Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "arial.ttf",
+            Path("C:/Windows/Fonts/arial.ttf"),
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        ]
+        font_path = next((p for p in font_candidates if p.is_file()), None)
+        if font_path is None:
+            raise RuntimeError("No se encontró una fuente compatible para el logo flotante.")
+        fontfile = str(font_path).replace("\\\\", "/").replace(":", r"\\:")
+        filters.append("drawtext=fontfile='{}':text='AUTO':fontsize={}:fontcolor_expr='{}':borderw=3:bordercolor=black@0.75:shadowcolor=black@0.65:shadowx=3:shadowy=3:x='{}':y='{}':box=1:boxcolor=black@0.18:boxborderw=9".format(fontfile, max(24, round(w * 0.055)), color_expr, x_expr, y_expr))
     return ",".join(filters)
 
 
