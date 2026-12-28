@@ -567,28 +567,40 @@ QUALITY_PROFILES = {
 
 
 def build_sound_effect_expression(duration):
-    """Create original procedural sound effects at varied intervals."""
+    """Generate varied original SFX with low, high, rising and falling pitch."""
     events=[]
     t=8.0
     gaps=(9,11,8,12,10,9,13)
     index=0
     while t < duration-2:
-        events.append((t,index%4))
+        events.append((t,index%6))
         t += gaps[index%len(gaps)]
         index += 1
     expression="0"
-    for start,kind in reversed(events):
-        local="(t-{:.3f})".format(start)
-        if kind==0:
-            sound="0.11*sin(2*PI*(150+420*{x})*{x})*pow(max(0,sin(PI*{x}/0.75)),2)".format(x=local); length=0.75
-        elif kind==1:
-            sound="0.16*sin(2*PI*58*{x})*exp(-9*{x})".format(x=local); length=0.55
-        elif kind==2:
-            sound="0.075*sin(2*PI*(720+180*{x})*{x})*exp(-12*{x})".format(x=local); length=0.35
-        else:
-            sound="0.10*sin(2*PI*1050*{x})*exp(-22*{x})".format(x=local); length=0.18
-        expression="if(between(t,{:.3f},{:.3f}),{}, {})".format(start,start+length,sound,expression)
+    for event_start,kind in reversed(events):
+        x="(t-{:.3f})".format(event_start)
+        if kind==0:  # rising airy whoosh: low to high
+            sound="0.10*sin(2*PI*(110+650*{x})*{x})*pow(max(0,sin(PI*{x}/0.80)),2)".format(x=x)
+            length=0.80
+        elif kind==1:  # deep bass impact
+            sound="0.15*sin(2*PI*48*{x})*exp(-8*{x})".format(x=x)
+            length=0.60
+        elif kind==2:  # bright rising digital chirp
+            sound="0.075*sin(2*PI*(650+900*{x})*{x})*exp(-10*{x})".format(x=x)
+            length=0.40
+        elif kind==3:  # high percussive tick
+            sound="0.085*sin(2*PI*1450*{x})*exp(-24*{x})".format(x=x)
+            length=0.20
+        elif kind==4:  # falling pitch sweep: high to low
+            sound="0.095*sin(2*PI*(1050-720*{x})*{x})*pow(max(0,sin(PI*{x}/0.70)),2)".format(x=x)
+            length=0.70
+        else:  # alternating low/high two-note accent
+            sound="0.075*sin(2*PI*(if(lt(mod({x},0.16),0.08),95,760))*{x})*exp(-5*{x})".format(x=x)
+            length=0.48
+        expression="if(between(t,{:.3f},{:.3f}),{}, {})".format(
+            event_start,event_start+length,sound,expression)
     return expression.replace(",", r"\\,")
+
 
 def render_command(ffmpeg, video, info, start, end, settings, scenes, destination,
                    anchors=None, metrics=None, compare=False, audio_pauses=None):
