@@ -567,14 +567,22 @@ QUALITY_PROFILES = {
 
 
 def build_sound_effect_expression(duration):
-    """Compact periodic SFX expression: six sounds, one every 2 seconds."""
+    """Warm cinematic-style synthetic accents, rotating every two seconds."""
+    # Additive, harmonically rich envelopes avoid the piercing single-sine beeps
+    # used by the previous version. Six designs repeat every 12 seconds.
     events = (
-        (2.0, 0.80, "0.10*sin(2*PI*(110+650*{x})*{x})*pow(max(0,sin(PI*{x}/0.80)),2)"),
-        (4.0, 0.60, "0.15*sin(2*PI*48*{x})*exp(-8*{x})"),
-        (6.0, 0.40, "0.075*sin(2*PI*(650+900*{x})*{x})*exp(-10*{x})"),
-        (8.0, 0.20, "0.085*sin(2*PI*1450*{x})*exp(-24*{x})"),
-        (10.0, 0.70, "0.095*sin(2*PI*(1050-720*{x})*{x})*pow(max(0,sin(PI*{x}/0.70)),2)"),
-        (12.0, 0.48, "0.075*sin(2*PI*(95+332.5*(1+sin(2*PI*6*{x})))*{x})*exp(-5*{x})"),
+        (2.0, 0.82,
+         "0.055*(sin(2*PI*(82+115*x)*x)+0.48*sin(2*PI*164*x)+0.22*sin(2*PI*246*x))*pow(max(0,sin(PI*x/0.82)),2)"),
+        (4.0, 0.72,
+         "0.10*(sin(2*PI*52*x)+0.42*sin(2*PI*104*x)+0.18*sin(2*PI*156*x))*exp(-5.5*x)"),
+        (6.0, 0.62,
+         "0.045*(sin(2*PI*392*x)+0.55*sin(2*PI*494*x)+0.28*sin(2*PI*659*x))*exp(-4.2*x)"),
+        (8.0, 0.38,
+         "0.035*(sin(2*PI*740*x)+0.35*sin(2*PI*1110*x)+0.18*sin(2*PI*1480*x))*exp(-9*x)"),
+        (10.0, 0.82,
+         "0.05*(sin(2*PI*(620-390*x)*x)+0.42*sin(2*PI*(310-195*x)*x)+0.18*sin(2*PI*155*x))*pow(max(0,sin(PI*x/0.82)),2)"),
+        (12.0, 0.70,
+         "0.045*(sin(2*PI*110*x)+0.35*sin(2*PI*220*x)+0.22*sin(2*PI*330*x)+0.16*sin(2*PI*440*x))*exp(-3.8*x)"),
     )
     terms = []
     for start, length, sound in events:
