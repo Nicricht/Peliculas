@@ -188,3 +188,15 @@ rampas locales y confirmación de que el flujo conserva el audio original. Las
 pruebas del modo híbrido comprueban protección de SRT, prioridad de drops,
 sincronización, preservación del audio y música simultáneos, y continuación
 del diálogo cuando la pista musical es más corta.
+
+
+## Perfil visual y sonoro exagerado
+
+El editor musical abre ahora con intensidad **Intensa**. Se reforzaron los zooms,
+el shake, los flashes, el glitch, el motion blending y las rampas de velocidad.
+En el modo Híbrido, los cambios de tono del diálogo original son más notorios:
+tres acentos cada diez segundos, alternando grave/agudo, de 1 segundo y ±5,5
+semitonos. La música sube más durante las pausas.
+
+**Se conserva sin cambios el efecto sonoro de un segundo en bucle** del editor
+por lotes: no se modificó su archivo de audio, frecuencia ni mezcla.
