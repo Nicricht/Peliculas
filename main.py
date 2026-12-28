@@ -551,7 +551,7 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
         font_path = next((p for p in font_candidates if p.is_file()), None)
         if font_path is None:
             raise RuntimeError("No se encontró una fuente compatible para el logo flotante.")
-        fontfile = str(font_path).replace("\\\\", "/").replace(":", r"\\:")
+        fontfile = str(font_path).replace("\\", "/").replace(":", r"\:")
         filters.append("drawtext=fontfile='{}':text='AUTO':fontsize={}:fontcolor_expr='{}':borderw=3:bordercolor=black@0.75:shadowcolor=black@0.65:shadowx=3:shadowy=3:x='{}':y='{}':box=1:boxcolor=black@0.18:boxborderw=9".format(fontfile, max(24, round(w * 0.055)), color_expr, x_expr, y_expr))
     return ",".join(filters)
 
