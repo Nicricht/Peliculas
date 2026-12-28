@@ -3,7 +3,7 @@
 ## Estado y decisiones
 
 El modo de exportación por lotes de AutoShort v20 sigue disponible. El nuevo
-botón **Edición musical: Cool Edit / Conversacional** abre una ventana separada
+botón **Edición musical: Híbrido / Cool Edit / Conversacional** abre una ventana separada
 que produce un edit por ejecución y un manifiesto JSON. No requiere Internet,
 servicios de pago ni GPU. La pista musical se selecciona del disco; no se
 incluyen canciones comerciales ni se descargan canciones.
@@ -94,13 +94,13 @@ en código nativo. Se usan algoritmos clásicos, no IA.
 ## Uso
 
 Requisitos existentes de AutoShort: Python 3.10+, Tkinter, ffmpeg y ffprobe
-en PATH. Solo Cool Edit necesita NumPy:
+en PATH. Cool Edit e Híbrido necesitan NumPy:
 
     py -m pip install -r requirements-cool.txt
 
     py main.py
 
-Pulsa **Edición musical: Cool Edit / Conversacional**. Selecciona vídeo local,
+Pulsa **Edición musical: Híbrido / Cool Edit / Conversacional**. Híbrido es la selección inicial de la ventana. Selecciona vídeo local,
 pista musical, archivo MP4 nuevo, nota de licencia, duración 5–60 s, intensidad,
 30 o 60 FPS y resolución. Los valores predeterminados son 1080×1920, 30 FPS,
 15 s y Equilibrada. En Cool Edit puedes ingresar un título breve. Genera y
@@ -154,3 +154,30 @@ los mismos frames de análisis en la mediana y percentil 90 (resolución 9,98 ms
 
 Se eligió música original solo para demostrar el flujo; el software no genera
 ni busca pistas por Internet. El usuario elige su propio archivo autorizado.
+
+## Modo Híbrido: diálogo y Cool Edit en el mismo MP4
+
+El flujo mantiene los planos y la voz en orden, elimina partes de pausas largas
+y conserva hasta 1,2 s de la pausa original (más márgenes) para dar espacio a
+acentos musicales. La pista local se normaliza y mezcla desde el inicio musical
+elegido. El volumen es bajo durante el audio original y sube suavemente dentro
+de pausas acústicas verificadas. No se corta una conversación para alinearla a un
+beat. Si la música termina antes del diálogo, el diálogo continúa.
+
+Se analizan beats y drops sobre el tiempo final. Se aplican zooms sincronizados
+también durante el diálogo, con intensidad moderada, y se reservan los impactos,
+shake, glitch, destellos y variaciones locales de velocidad para pausas
+identificadas. La rampa de vídeo se ancla en el inicio y fin de cada pausa, de
+modo que no desplaza las intervenciones siguientes. El SRT, cuando existe, se
+retima y sus intervalos se protegen además contra los efectos fuertes.
+
+El filtro de pausas es acústico, no un detector de voz semántico: música o ruido
+en la pista original pueden impedir detectar pausas. En audio continuo se
+mantienen los zooms y la música de fondo, sin saltos ni rampas agresivas que
+puedan desincronizar la voz. El programa no genera transcripciones.
+
+El manifiesto `.edit.json` incluye acentos en fotogramas, zonas de baja energía,
+rampas locales y confirmación de que el flujo conserva el audio original. Las
+pruebas del modo híbrido comprueban protección de SRT, prioridad de drops,
+sincronización, preservación del audio y música simultáneos, y continuación
+del diálogo cuando la pista musical es más corta.
