@@ -313,3 +313,8 @@ La paleta de efectos evita pitidos agudos, arpegios brillantes y timbres de vide
 ### Variedad ampliada de efectos
 
 La secuencia ahora dispone de 12 diseños sintéticos cinematográficos distintos en lugar de 6, alternados cada 2 segundos y repetidos en un ciclo de 24 segundos. Incluye variaciones de impactos graves, braams discretos, resonancias metálicas medias y barridos tonales descendentes. Se mantiene una mezcla contenida para no competir con los diálogos.
+
+
+### Ajuste de efectos tras escucha de muestra
+
+Se retiraron los dos diseños que no gustaron: barrido de tensión ascendente y transición descendente. La biblioteca queda con 10 efectos de carácter grave/medio, uno cada 2 segundos y ciclo de 20 segundos. Se aumentó aproximadamente al doble la amplitud de las fórmulas de los efectos restantes para hacerlos más audibles. Conviene validar la mezcla con una exportación real y revisar que no sature ni tape los diálogos.
