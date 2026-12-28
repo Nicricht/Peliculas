@@ -17,7 +17,7 @@ from tkinter import ttk, filedialog, messagebox
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SFX_ASSET = Path(__file__).resolve().parent / "assets" / "cinematic_effects.flac"
-RENDER_VERSION = 14
+RENDER_VERSION = 15
 
 
 def find_executable(name):
@@ -365,9 +365,8 @@ def dimensions(info, output_format, resolution):
 
 
 def effect_times(start, end, interval, scenes):
-    """Schedule visual effects on an exact cadence; default cadence is every 2 seconds."""
+    """Schedule visual effects on an exact cadence; default cadence is every second."""
     step = max(1, int(interval))
-    # Deliberately use even-numbered timestamps from the beginning of each Short.
     return [float(t) for t in range(step, int(end-start-0.5)+1, step)]
 
 
@@ -517,14 +516,12 @@ def make_video_filter(info, output_format, resolution, mirror, zoom, glitch,
     if settings_sharpen:
         filters.append(f"unsharp=5:5:0.65:5:5:0.0:enable='{periodic(1.1)}'")
     filters.extend(finish)
-    # Extra cinematic overlays on staggered intervals, distinct from zoom/glitch.
+    # One clearly visible, alternating cinematic accent on every whole second.
     if output_format == "vertical":
-        # Strong, visible cyan light bar sweeps left-to-right at 2,6,10,14...
-        filters.append("drawbox=x='mod((t-2)*iw/0.65,iw)':y=0:w='max(12,iw*0.045)':h=ih:color=0x00D9FF@0.88:t=fill:enable='gte(t,2)*lt(mod(t-2,4),0.65)'")
-        # Bright frame pulse at 4,8,12,16... with enough thickness/contrast to be seen.
-        filters.append("drawbox=x=iw*0.018:y=ih*0.012:w=iw*0.964:h=ih*0.976:color=0xFFFFFF@0.95:t=14:enable='gte(t,4)*lt(mod(t-4,4),0.32)'")
-        # Short warm flash at 6,12,18... to create a third distinct visual beat.
-        filters.append("drawbox=x=0:y=0:w=iw:h=ih:color=0xFFB000@0.28:t=fill:enable='gte(t,6)*lt(mod(t-6,6),0.12)'")
+        # Even seconds: cyan light streak sweeps across the frame.
+        filters.append("drawbox=x='mod(t*iw/0.42,iw)':y=0:w='max(12,iw*0.04)':h=ih:color=0x00D9FF@0.82:t=fill:enable='gte(t,1)*lt(mod(t,2),0.42)'")
+        # Odd seconds: bright white frame pulse, alternating with the streak.
+        filters.append("drawbox=x=iw*0.018:y=ih*0.012:w=iw*0.964:h=ih*0.976:color=0xFFFFFF@0.92:t=14:enable='gte(t,1)*gte(mod(t,2),1)*lt(mod(t,2),1.22)'")
     if like_heart and output_format == "vertical":
         # Floating heart only: transparent background, no label. Pop/bounce three times per Short.
         symbol_fonts = [
@@ -770,7 +767,7 @@ class AutoShortApp:
         self.effect_vignette = tk.BooleanVar(value=True)
         self.effect_sharpen = tk.BooleanVar(value=True)
         self.effect_dvd_bounce = tk.BooleanVar(value=True)
-        self.interval = tk.StringVar(value="2")
+        self.interval = tk.StringVar(value="1")
         self.quality = tk.StringVar(value="Muy rápido")
         self.denoise = tk.BooleanVar(value=False)
         self.deband = tk.BooleanVar(value=False)
@@ -853,7 +850,7 @@ class AutoShortApp:
         combo(controls,1,"Tolerancia (s)",self.tolerance,("3","5","8","12","15"))
         combo(controls,2,"Máx. destacados",self.highlights,("3","5","10","20","30"))
         combo(controls,3,"Encuadre",self.fill_mode,("crop","fit","smart"))
-        combo(controls,4,"Efecto cada (s)",self.interval,("2","3","4","5","10","15","20","30"))
+        combo(controls,4,"Efecto cada (s)",self.interval,("1","2","3","4","5","10","15","20","30"))
         combo(controls,5,"Calidad",self.quality,tuple(QUALITY_PROFILES))
         for row,label,var in ((0,"Zoom suave",self.zoom),(1,"Glitch cromático",self.glitch),(2,"Flash de luz",self.effect_flash),(3,"Cambio de tono",self.effect_hue),(4,"Viñeta dinámica",self.effect_vignette),(5,"Enfoque pulsado",self.effect_sharpen),(6,"Espejo horizontal",self.mirror),(7,"Reducir ruido",self.denoise),(8,"Eliminar bandas",self.deband),(9,"Normalizar audio",self.normalize_audio)):
             ttk.Checkbutton(controls,text=label,variable=var).grid(row=row,column=2,sticky="w",padx=12)
